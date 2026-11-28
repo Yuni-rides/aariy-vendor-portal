@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Pagination } from "@/components/ui/Pagination";
 import {
   ChipTabs,
   DataTable,
@@ -25,11 +26,15 @@ import {
   totalStock,
 } from "../products.helpers";
 
+/** Rows per page in the products table. */
+const PAGE_SIZE = 10;
+
 export default function ProductsListPage() {
   const { products, categories, loading, error, fetchProducts } = useProductsStore();
   const [tab, setTab] = useState<ProductTab>("ALL");
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     fetchProducts();
@@ -52,6 +57,14 @@ export default function ProductsListPage() {
           p.variants.some((v) => v.sku.toLowerCase().includes(q))),
     );
   }, [products, tab, search, categoryId]);
+
+  // Back to page 1 whenever the filters change.
+  useEffect(() => setPage(1), [tab, search, categoryId]);
+
+  // TODO(api): GET /seller/products?page=&limit=&search=&status= pages on the server; until then page the list here.
+  const lastPage = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const current = Math.min(page, lastPage);
+  const pageRows = rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
   const rejected = rows.filter((p) => p.status === "REJECTED" && p.rejectionReason);
 
@@ -111,7 +124,7 @@ export default function ProductsListPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((p) => (
+            {pageRows.map((p) => (
               <tr key={p.id}>
                 <Td className="font-medium">{p.name}</Td>
                 <Td>{p.categoryName || "—"}</Td>
@@ -134,6 +147,7 @@ export default function ProductsListPage() {
         </DataTable>
         {!loading && rows.length === 0 && <EmptyState>No products found</EmptyState>}
         {loading && <EmptyState>Loading...</EmptyState>}
+        <Pagination page={current} total={rows.length} limit={PAGE_SIZE} onPageChange={setPage} />
 
         <p className="mb-0 mt-3 text-[13px] text-muted-foreground">
           {rejected.map((p) => (
