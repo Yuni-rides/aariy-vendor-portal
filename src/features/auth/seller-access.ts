@@ -19,26 +19,60 @@ export const ROLE_ACCESS: Record<SellerRole, string[] | "ALL"> = {
   ],
   CATALOGUE: ["/products", "/stock"],
   ORDERS: ["/orders", "/returns"],
+  // Custom roles always come with seller.permissions; nothing opens without them.
+  CUSTOM: [],
+};
+
+/**
+ * Screens each team permission opens (login response: seller.permissions).
+ * Custom roles (Team › Roles) are any mix of these. TEAM_MANAGE stays with the owner.
+ */
+export const PERMISSION_PATHS: Record<string, string[]> = {
+  PRODUCTS: ["/products"],
+  STOCK: ["/stock"],
+  ORDERS: ["/orders"],
+  RETURNS: ["/returns"],
+  STATEMENTS: ["/statements"],
+  PROFILE_EDIT: ["/brand-profile"],
+  API_KEYS: ["/api-keys"],
+  TEAM_MANAGE: ["/team"],
 };
 
 /** Sessions from before roles existed belong to the owner of an approved account. */
 export const sellerRoleOf = (u: AuthUser | null): SellerRole => u?.sellerRole ?? "OWNER";
 export const accountStatusOf = (u: AuthUser | null): SellerAccountStatus => u?.accountStatus ?? "APPROVED";
+export const permissionsOf = (u: AuthUser | null): string[] => u?.seller?.permissions ?? [];
 
 /** Account screens every role can open. */
 const EVERY_ROLE = ["/change-password"];
 
-export function canAccess(role: SellerRole, pathname: string): boolean {
+/**
+ * Screens this user can open, in sidebar order. From seller.permissions when the session has them
+ * (built-in and custom roles), otherwise from the role (older sessions, test mode).
+ * The dashboard shows orders and payouts, so it needs both ORDERS and STATEMENTS.
+ */
+export function allowedPaths(u: AuthUser | null): string[] | "ALL" {
+  const role = sellerRoleOf(u);
+  if (role === "OWNER") return "ALL";
+  const perms = permissionsOf(u);
+  if (!perms.length) return ROLE_ACCESS[role] ?? [];
+  const paths = perms.includes("ORDERS") && perms.includes("STATEMENTS") ? ["/dashboard"] : [];
+  const order = ["ORDERS", "PRODUCTS", "STOCK", "RETURNS", "STATEMENTS", "TEAM_MANAGE", "PROFILE_EDIT", "API_KEYS"];
+  order.filter((p) => perms.includes(p)).forEach((p) => paths.push(...PERMISSION_PATHS[p]));
+  return paths;
+}
+
+export function canAccess(u: AuthUser | null, pathname: string): boolean {
   if (EVERY_ROLE.includes(pathname)) return true;
-  const allowed = ROLE_ACCESS[role];
+  const allowed = allowedPaths(u);
   if (allowed === "ALL") return true;
   return allowed.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
-/** Where a role lands after sign-in. */
-export const homeFor = (role: SellerRole): string => {
-  const allowed = ROLE_ACCESS[role];
-  return allowed === "ALL" ? "/dashboard" : allowed[0];
+/** Where a user lands after sign-in (change password when no screen is open to them). */
+export const homeFor = (u: AuthUser | null): string => {
+  const allowed = allowedPaths(u);
+  return allowed === "ALL" ? "/dashboard" : allowed[0] ?? "/change-password";
 };
 
 export const CHANGE_PASSWORD_PATH = "/change-password";
@@ -61,12 +95,12 @@ export const mustChangePassword = (u: AuthUser | null): boolean => !!u?.mustChan
 export const landingFor = (u: AuthUser | null): string => {
   if (mustChangePassword(u)) return CHANGE_PASSWORD_PATH;
   if (!isLiveSeller(u)) return BRAND_PROFILE_PATH;
-  return homeFor(sellerRoleOf(u));
+  return homeFor(u);
 };
 
 /** Whether this user may open this screen right now. */
 export const mayOpen = (u: AuthUser | null, pathname: string): boolean => {
   if (mustChangePassword(u)) return pathname === CHANGE_PASSWORD_PATH;
   if (!isLiveSeller(u)) return NOT_LIVE_PATHS.includes(pathname);
-  return canAccess(sellerRoleOf(u), pathname);
+  return canAccess(u, pathname);
 };

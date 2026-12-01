@@ -68,7 +68,8 @@ export default function LoginPage() {
         {AUTH_BYPASS && (
           <p className="m-0 rounded-[10px] bg-secondary px-3 py-2 text-xs text-muted-foreground">
             Test mode: any email and password signs in as the brand owner. manager@aariy.test, catalogue@aariy.test
-            and orders@aariy.test sign in as Manager, Catalogue or Orders.
+            and orders@aariy.test sign in as Manager, Catalogue or Orders. photos@aariy.test signs in with a custom
+            role that only opens Products.
           </p>
         )}
         <Btn primary type="submit" disabled={loading}>

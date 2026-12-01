@@ -1,29 +1,14 @@
 import { format, isToday, parseISO } from "date-fns";
 import type { StatusTone } from "@/components/ui/StatusBadge";
-import { InviteRole, MemberStatus, TeamRole } from "./team.types";
+import type { MemberStatus } from "./team.types";
 
-export const roleLabelMap: Record<TeamRole, string> = {
-  OWNER: "Owner",
-  MANAGER: "Manager",
-  CATALOGUE: "Catalogue",
-  ORDERS: "Orders",
-};
+/** Role names, what each role opens and the invite choices all come from GET /seller/team/roles. */
 
-export const INVITE_ROLES: InviteRole[] = ["MANAGER", "CATALOGUE", "ORDERS"];
+export const memberStatusLabel = (s: MemberStatus) =>
+  s === "ACTIVE" ? "Active" : s === "INVITED" ? "Invited" : s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
 
-export const memberStatusLabelMap: Record<MemberStatus, string> = {
-  ACTIVE: "Active",
-  INVITED: "Invited",
-};
-
-export const memberStatusToneMap: Record<MemberStatus, StatusTone> = {
-  ACTIVE: "success",
-  INVITED: "warning",
-};
-
-/** Route access per role lives in features/auth/seller-access.ts. */
-
-export const ROLE_DESCRIPTIONS = "Manager: everything except Team. Catalogue: Products and Stock. Orders: Orders and Returns.";
+export const memberStatusTone = (s: MemberStatus): StatusTone =>
+  s === "ACTIVE" ? "success" : s === "INVITED" ? "warning" : "neutral";
 
 export const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
 

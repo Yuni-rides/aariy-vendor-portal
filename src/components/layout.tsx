@@ -31,7 +31,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/DropdownMenu";
 import { useAuthStore } from "@/features/auth/auth.store";
-import { canAccess, isLiveSeller, mayOpen, mustChangePassword, sellerRoleOf } from "@/features/auth/seller-access";
+import { canAccess, isLiveSeller, mayOpen, mustChangePassword } from "@/features/auth/seller-access";
 import { SellerGate } from "@/components/SellerGate";
 
 type NavItem = {
@@ -78,7 +78,6 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const user = useAuthStore((state) => state.user);
-  const role = sellerRoleOf(user);
 
   return (
     <div
@@ -93,7 +92,7 @@ export function Sidebar({
       </div>
 
       <nav className="flex flex-col gap-1">
-        {NAV_ITEMS.filter((item) => canAccess(role, item.href)).map((item) => {
+        {NAV_ITEMS.filter((item) => canAccess(user, item.href)).map((item) => {
           const inSection =
             pathname === item.href || pathname.startsWith(item.href + "/");
           // A sub-page owns its own path; the first child ("All products") gets the rest of the section.

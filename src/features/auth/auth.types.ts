@@ -32,7 +32,8 @@ export type PermissionCode =
 
 export type PermissionMap = Record<PermissionCode, boolean>;
 
-export type SellerRole = "OWNER" | "MANAGER" | "CATALOGUE" | "ORDERS";
+/** CUSTOM: a role the owner made in Team › Roles (its screens come from seller.permissions). */
+export type SellerRole = "OWNER" | "MANAGER" | "CATALOGUE" | "ORDERS" | "CUSTOM";
 
 export type SellerAccountStatus =
   | "ONBOARDING"

@@ -22,6 +22,13 @@ export const MOCK_ROLE_EMAILS: Record<string, SellerRole> = {
   "manager@aariy.test": "MANAGER",
   "catalogue@aariy.test": "CATALOGUE",
   "orders@aariy.test": "ORDERS",
+  // A custom role (Team › Roles) that only opens Products.
+  "photos@aariy.test": "CUSTOM",
+};
+
+/** seller.permissions for test custom roles (built-in roles use ROLE_ACCESS in test mode). */
+const MOCK_CUSTOM_PERMISSIONS: Record<string, string[]> = {
+  "photos@aariy.test": ["PRODUCTS"],
 };
 
 const ROLE_NAMES: Record<SellerRole, [string, string]> = {
@@ -29,6 +36,7 @@ const ROLE_NAMES: Record<SellerRole, [string, string]> = {
   MANAGER: ["Hamza", "Ali"],
   CATALOGUE: ["Sara", "Khan"],
   ORDERS: ["Usman", "Tariq"],
+  CUSTOM: ["Ali", "Raza"],
 };
 
 export const buildMockUser = (opts: {
@@ -50,6 +58,9 @@ export const buildMockUser = (opts: {
     role: "SELLER",
     sellerRole: role,
     accountStatus: opts.accountStatus ?? "APPROVED",
+    ...(role === "CUSTOM"
+      ? { seller: { id: "dev-seller", tradingName: "Test Brand", permissions: MOCK_CUSTOM_PERMISSIONS[email] ?? [] } }
+      : {}),
     permissions: {} as PermissionMap,
     company: null,
   };
