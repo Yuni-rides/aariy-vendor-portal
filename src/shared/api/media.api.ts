@@ -31,6 +31,7 @@ export type MediaPurpose =
   | "SHIPPING_DOCUMENT"
   | "PROFILE_IMAGE"
   | "CATEGORY_IMAGE"
+  | "COLLECTION_IMAGE"
   | "UPLOAD";
 
 export type UploadedFile = {

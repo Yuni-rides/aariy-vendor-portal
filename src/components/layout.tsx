@@ -39,6 +39,8 @@ type NavItem = {
   icon: LucideIcon;
   href: string;
   ready?: boolean;
+  /** Pages inside this section, shown under it (e.g. Products › Collections). */
+  children?: { label: string; href: string }[];
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -49,7 +51,16 @@ const NAV_ITEMS: NavItem[] = [
     ready: true,
   },
   { label: "Orders", icon: ShoppingBag, href: "/orders", ready: true },
-  { label: "Products", icon: Package, href: "/products", ready: true },
+  {
+    label: "Products",
+    icon: Package,
+    href: "/products",
+    ready: true,
+    children: [
+      { label: "All products", href: "/products" },
+      { label: "Collections", href: "/products/collections" },
+    ],
+  },
   { label: "Stock", icon: Layers, href: "/stock", ready: true },
   { label: "Returns", icon: Undo2, href: "/returns", ready: true },
   { label: "Statements", icon: FileText, href: "/statements", ready: true },
@@ -83,8 +94,14 @@ export function Sidebar({
 
       <nav className="flex flex-col gap-1">
         {NAV_ITEMS.filter((item) => canAccess(role, item.href)).map((item) => {
-          const isActive =
+          const inSection =
             pathname === item.href || pathname.startsWith(item.href + "/");
+          // A sub-page owns its own path; the first child ("All products") gets the rest of the section.
+          const childHrefs = item.children?.map((c) => c.href).filter((h) => h !== item.href) ?? [];
+          const activeChild = item.children
+            ? childHrefs.find((h) => pathname === h || pathname.startsWith(h + "/")) ?? (inSection ? item.href : undefined)
+            : undefined;
+          const isActive = inSection && !item.children;
 
           const content = (
             <div
@@ -115,10 +132,38 @@ export function Sidebar({
             );
           }
 
+          if (!item.children) {
+            return (
+              <Link key={item.href} href={item.href} onClick={onClose}>
+                {content}
+              </Link>
+            );
+          }
+
           return (
-            <Link key={item.href} href={item.href} onClick={onClose}>
-              {content}
-            </Link>
+            <div key={item.href} className="flex flex-col gap-0.5">
+              <Link href={item.href} onClick={onClose} className={cn(inSection && "[&>div]:font-semibold")}>
+                {content}
+              </Link>
+              <div className="ml-[21px] flex flex-col gap-0.5 border-l border-sidebar-border pl-3">
+                {item.children.map((c) => (
+                  <Link
+                    key={c.href}
+                    href={c.href}
+                    onClick={onClose}
+                    aria-current={activeChild === c.href ? "page" : undefined}
+                    className={cn(
+                      "rounded-[8px] px-3 py-1.5 text-[13px]",
+                      activeChild === c.href
+                        ? "bg-accent font-semibold text-foreground"
+                        : "text-sidebar-foreground hover:bg-muted",
+                    )}
+                  >
+                    {c.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
           );
         })}
       </nav>

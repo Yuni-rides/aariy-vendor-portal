@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { MoreHorizontal } from "lucide-react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Pagination } from "@/components/ui/Pagination";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/DropdownMenu";
+import { toast } from "@/hooks/useToast";
 import {
   ChipTabs,
   DataTable,
@@ -17,56 +26,89 @@ import {
   fieldClass,
 } from "@/shared/ui/seller";
 import { useProductsStore } from "../products.store";
-import { ProductTab } from "../products.types";
+import type { ProductRow, ProductTab } from "../products.types";
 import {
   PRODUCT_TABS,
+  canArchive,
+  canEditStock,
+  canSubmit,
   productStatusLabelMap,
   productStatusToneMap,
   rowActionLabel,
-  totalStock,
 } from "../products.helpers";
+import { StockDialog } from "./StockDialog";
 
-/** Rows per page in the products table. */
-const PAGE_SIZE = 10;
+/** Rows per page (GET /seller/products limit). */
+const PAGE_SIZE = 20;
+
+const updatedLabel = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+};
 
 export default function ProductsListPage() {
-  const { products, categories, loading, error, fetchProducts } = useProductsStore();
+  const {
+    list,
+    listMeta,
+    counts,
+    listLoading,
+    listError,
+    categories,
+    saving,
+    fetchList,
+    fetchFormOptions,
+    archiveProduct,
+    submitProduct,
+  } = useProductsStore();
   const [tab, setTab] = useState<ProductTab>("ALL");
+  const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [page, setPage] = useState(1);
+  const [archiving, setArchiving] = useState<ProductRow | null>(null);
+  const [stockFor, setStockFor] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchProducts();
-  }, [fetchProducts]);
+    fetchFormOptions();
+  }, [fetchFormOptions]);
 
-  const counts = useMemo(() => {
-    const c: Record<ProductTab, number> = { ALL: products.length, DRAFT: 0, SUBMITTED: 0, APPROVED: 0, REJECTED: 0 };
-    products.forEach((p) => (c[p.status] += 1));
-    return c;
-  }, [products]);
+  // Search after the seller stops typing.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (searchInput.trim() === search) return;
+      setSearch(searchInput.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchInput, search]);
 
-  const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return products.filter(
-      (p) =>
-        (tab === "ALL" || p.status === tab) &&
-        (!categoryId || p.categoryId === categoryId) &&
-        (!q ||
-          p.name.toLowerCase().includes(q) ||
-          p.variants.some((v) => v.sku.toLowerCase().includes(q))),
-    );
-  }, [products, tab, search, categoryId]);
+  const load = () =>
+    fetchList({
+      page,
+      limit: PAGE_SIZE,
+      status: tab === "ALL" ? undefined : tab,
+      search: search || undefined,
+      categoryId: categoryId || undefined,
+    });
 
-  // Back to page 1 whenever the filters change.
-  useEffect(() => setPage(1), [tab, search, categoryId]);
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, tab, search, categoryId]);
 
-  // TODO(api): GET /seller/products?page=&limit=&search=&status= pages on the server; until then page the list here.
-  const lastPage = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const current = Math.min(page, lastPage);
-  const pageRows = rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+  const submit = async (p: ProductRow) => {
+    const res = await submitProduct(p.id);
+    toast({ title: res.message, variant: res.success ? "default" : "destructive" });
+    if (res.success) load();
+  };
 
-  const rejected = rows.filter((p) => p.status === "REJECTED" && p.rejectionReason);
+  const confirmArchive = async () => {
+    if (!archiving) return;
+    const res = await archiveProduct(archiving.id);
+    toast({ title: res.message, variant: res.success ? "default" : "destructive" });
+    setArchiving(null);
+    if (res.success) load();
+  };
 
   return (
     <div className="flex flex-col gap-5">
@@ -78,7 +120,10 @@ export default function ProductsListPage() {
 
       <ChipTabs
         value={tab}
-        onChange={setTab}
+        onChange={(t) => {
+          setTab(t);
+          setPage(1);
+        }}
         options={PRODUCT_TABS.map((t) => ({ ...t, count: counts[t.value] }))}
       />
 
@@ -88,21 +133,19 @@ export default function ProductsListPage() {
             id="q"
             className={fieldClass}
             placeholder="Product name or SKU"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
           />
         </Field>
         <Field label="Category" htmlFor="c" className="min-w-[180px] flex-1">
-          <select
-            id="c"
-            className={fieldClass}
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-          >
+          <select id="c" className={fieldClass} value={categoryId} onChange={(e) => {
+              setCategoryId(e.target.value);
+              setPage(1);
+            }}>
             <option value="">All</option>
             {categories.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {c.path || c.name}
               </option>
             ))}
           </select>
@@ -110,7 +153,14 @@ export default function ProductsListPage() {
       </div>
 
       <Panel>
-        {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
+        {listError && (
+          <p className="mb-3 text-sm text-destructive">
+            {listError}{" "}
+            <button type="button" className="cursor-pointer underline" onClick={load}>
+              Try again
+            </button>
+          </p>
+        )}
         <DataTable>
           <thead>
             <tr>
@@ -119,46 +169,97 @@ export default function ProductsListPage() {
               <Th>Variants</Th>
               <Th>Stock</Th>
               <Th>Added by</Th>
+              <Th>Updated</Th>
               <Th>Status</Th>
               <Th />
             </tr>
           </thead>
           <tbody>
-            {pageRows.map((p) => (
+            {list.map((p) => (
               <tr key={p.id}>
-                <Td className="font-medium">{p.name}</Td>
-                <Td>{p.categoryName || "—"}</Td>
-                <Td>{p.variants.length}</Td>
-                <Td>{totalStock(p)}</Td>
-                <Td>{p.addedBy === "SELLER" ? "You" : "Aariy staff"}</Td>
                 <Td>
-                  <StatusBadge tone={productStatusToneMap[p.status]}>
-                    {productStatusLabelMap[p.status]}
-                  </StatusBadge>
+                  <Link href={`/products/${p.id}/edit`} className="font-medium hover:underline">
+                    {p.name}
+                  </Link>
+                  {p.status === "REJECTED" && p.rejectionReason && (
+                    <span className="mt-0.5 block text-xs text-destructive">Rejected: {p.rejectionReason}</span>
+                  )}
+                </Td>
+                <Td>{p.categoryName || "—"}</Td>
+                <Td>{p.variants}</Td>
+                <Td>{p.stock === 0 ? <span className="text-destructive">Out of stock</span> : p.stock}</Td>
+                <Td>{p.addedBy === "STAFF" ? "Aariy staff" : "You"}</Td>
+                <Td className="whitespace-nowrap">{updatedLabel(p.updatedAt)}</Td>
+                <Td>
+                  <StatusBadge tone={productStatusToneMap[p.status]}>{productStatusLabelMap[p.status]}</StatusBadge>
                 </Td>
                 <Td className="text-right">
-                  <Link href={`/products/${p.id}/edit`} className={btnClass()}>
-                    {rowActionLabel(p)}
-                  </Link>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Link href={`/products/${p.id}/edit`} className={btnClass()}>
+                      {rowActionLabel(p)}
+                    </Link>
+                    {(canSubmit(p) || canEditStock(p) || canArchive(p)) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          aria-label={`More actions for ${p.name}`}
+                          className="cursor-pointer rounded-[10px] border border-input bg-white p-2 hover:bg-muted"
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {canSubmit(p) && (
+                            <DropdownMenuItem disabled={saving} onSelect={() => submit(p)}>
+                              Submit for approval
+                            </DropdownMenuItem>
+                          )}
+                          {canEditStock(p) && (
+                            <DropdownMenuItem onSelect={() => setStockFor(p.id)}>Update stock</DropdownMenuItem>
+                          )}
+                          {canArchive(p) && (
+                            <DropdownMenuItem className="text-destructive" onSelect={() => setArchiving(p)}>
+                              Archive
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
                 </Td>
               </tr>
             ))}
           </tbody>
         </DataTable>
-        {!loading && rows.length === 0 && <EmptyState>No products found</EmptyState>}
-        {loading && <EmptyState>Loading...</EmptyState>}
-        <Pagination page={current} total={rows.length} limit={PAGE_SIZE} onPageChange={setPage} />
+        {!listLoading && !listError && list.length === 0 && <EmptyState>No products found</EmptyState>}
+        {listLoading && list.length === 0 && <EmptyState>Loading...</EmptyState>}
+        <Pagination page={listMeta.page} total={listMeta.total} limit={listMeta.limit || PAGE_SIZE} onPageChange={setPage} />
 
         <p className="mb-0 mt-3 text-[13px] text-muted-foreground">
-          {rejected.map((p) => (
-            <span key={p.id} className="block">
-              Rejected{rejected.length > 1 ? ` (${p.name})` : ""}: “{p.rejectionReason}” Fix it and
-              submit again.
-            </span>
-          ))}
-          Approved products can be edited, but public changes are reviewed again.
+          Changes to a live product go back to review. Stock changes do not.
         </p>
       </Panel>
+
+      <ConfirmDialog
+        open={!!archiving}
+        title="Archive this product?"
+        description={
+          <>
+            “{archiving?.name}” will be removed from your store. It is not deleted: past orders and stock history stay,
+            and archived products cannot be edited.
+          </>
+        }
+        confirmLabel="Archive"
+        destructive
+        loading={saving}
+        onClose={() => setArchiving(null)}
+        onConfirm={confirmArchive}
+      />
+      <StockDialog
+        productId={stockFor}
+        onClose={() => {
+          setStockFor(null);
+          load();
+        }}
+      />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { BRAND_PROFILE_MOCK } from "./brand-profile.mock";
 import { brandProfileFromOnboarding } from "./brand-profile.mapper";
 import { AUTH_BYPASS } from "@/features/auth/auth.mock";
 import { sellerProfileApi } from "@/features/seller-profile/seller-profile.api";
+import { saveBrandIdFrom } from "@/shared/lib/brand-id";
 import { normalizeProfile } from "@/features/seller-profile/seller-profile.helpers";
 import type { DocKey, UploadedDoc } from "@/features/onboarding/onboarding.types";
 import { MAX_OTHER_DOCS } from "@/features/onboarding/onboarding.helpers";
@@ -91,6 +92,7 @@ export const useBrandProfileStore = create<BrandProfileStore>((set, get) => {
           set({ error: res.message ?? "Could not load your brand profile.", loading: false });
           return;
         }
+        saveBrandIdFrom(res.data);
         set({ profile: brandProfileFromOnboarding(normalizeProfile(res.data)), loading: false, loaded: true });
       } catch (e: any) {
         set({ error: e?.response?.data?.message ?? "Something went wrong", loading: false });

@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/features/auth/auth.store";
 import { Btn, EmptyState, PageHeader, Panel, PanelTitle, fieldClass } from "@/shared/ui/seller";
 import { slugify } from "@/features/seller-profile/seller-profile.helpers";
+import { mediaApi, uploadErrorMessage } from "@/shared/api/media.api";
+import { fileUrl } from "@/shared/lib/file-url";
 import { useProductsStore } from "../products.store";
 import type { AttributeValue, CategoryField, ProductVariant, SaveMode, SaveProductPayload } from "../products.types";
 import {
@@ -19,18 +21,25 @@ import {
   META_DESCRIPTION_MAX,
   META_TITLE_MAX,
   MIN_PHOTOS,
+  MAX_PHOTO_BYTES,
   ProductFormErrors,
   detailFieldsOf,
   formatRs,
+  canSubmit,
   isReadOnly,
   parseRs,
   productStatusLabelMap,
   productStatusToneMap,
   submitChecklist,
+  colourIsVariant,
+  needsSizeChart,
   validateProduct,
-  variantFieldOf,
+  variantFieldsOf,
+  withVariantLabels,
 } from "../products.helpers";
 import { SizeChartDialog } from "./SizeChartDialog";
+import { CategoryPicker } from "./CategoryPicker";
+import { CollectionsPicker } from "./CollectionsPicker";
 
 type VariantDraft = Omit<ProductVariant, "reserved">;
 
@@ -52,11 +61,14 @@ const emptyForm = (): SaveProductPayload => ({
   declaredValue: undefined,
   metaTitle: "",
   metaDescription: "",
+  collectionIds: [],
 });
 
-const newVariant = (copy?: VariantDraft): VariantDraft => ({
+/** size: prefilled for categories without variant fields ("One Size" for one-piece products). */
+const newVariant = (copy?: VariantDraft, size = ""): VariantDraft => ({
   id: `v-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-  size: "",
+  size,
+  options: copy?.options?.color ? { color: copy.options.color } : undefined,
   colour: copy?.colour ?? "",
   sku: "",
   barcode: "",
@@ -185,8 +197,9 @@ function AttributeInput({
       </FormField>
     );
   }
+  const label = field.type === "NUMBER" && field.unit ? `${field.label} (${field.unit})` : field.label;
   return (
-    <FormField label={field.label} htmlFor={id} required={field.required} error={error}>
+    <FormField label={label} htmlFor={id} required={field.required} error={error}>
       <input
         id={id}
         className={fieldClass}
@@ -205,7 +218,18 @@ function AttributeInput({
 
 export default function ProductFormPage({ productId }: { productId?: string }) {
   const router = useRouter();
-  const { products, categories, sizeCharts, loaded, saving, fetchProducts, saveProduct } = useProductsStore();
+  const {
+    products,
+    categories,
+    sizeCharts,
+    saving,
+    optionsLoading,
+    optionsError,
+    fetchProduct,
+    fetchFormOptions,
+    loadCategoryFields,
+    saveProduct,
+  } = useProductsStore();
   const shopName = useAuthStore((s) => s.user?.seller?.tradingName ?? "");
   const product = productId ? products.find((p) => p.id === productId) : undefined;
 
@@ -213,32 +237,102 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
   const [errors, setErrors] = useState<ProductFormErrors>({});
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [chartOpen, setChartOpen] = useState(false);
+  /** Local previews of photos picked in this visit, by upload key. */
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const hydrated = useRef(false);
 
+  /** Saved product: loading, found, not found, or could not load. */
+  const [detail, setDetail] = useState<{ state: "idle" | "loading" | "ok" | "missing" | "error"; message?: string }>({
+    state: productId ? "loading" : "idle",
+  });
+  const loadDetail = () => {
+    if (!productId) return;
+    setDetail({ state: "loading" });
+    fetchProduct(productId).then((r) =>
+      setDetail(r.product ? { state: "ok" } : r.message ? { state: "error", message: r.message } : { state: "missing" }),
+    );
+  };
+
   useEffect(() => {
-    fetchProducts();
-  }, [fetchProducts]);
+    fetchFormOptions();
+  }, [fetchFormOptions]);
+
+  // A saved product always opens fresh from GET /seller/products/:id.
+  useEffect(() => {
+    loadDetail();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productId]);
+
+  // The category's fields load when it is picked (or when a saved product opens).
+  useEffect(() => {
+    if (form.categoryId) loadCategoryFields(form.categoryId);
+  }, [form.categoryId, categories.length, loadCategoryFields]);
 
   // Fill the form once the product is available.
   useEffect(() => {
-    if (hydrated.current || !product) return;
+    if (hydrated.current || !product || detail.state !== "ok") return;
     hydrated.current = true;
     // Keep only the fields the form edits; status, ids and server fields stay on the product.
     const base = emptyForm();
     const filled = Object.fromEntries(
       Object.keys(base).map((k) => [k, product[k as keyof SaveProductPayload] ?? base[k as keyof SaveProductPayload]]),
     ) as SaveProductPayload;
+    // Older rows only have size and colour: use them as the size / color options.
+    filled.variants = filled.variants.map((v) => ({ ...v, options: v.options ?? { size: v.size, color: v.colour } }));
     setForm(filled);
-  }, [product]);
+  }, [product, detail.state]);
 
   const category = useMemo(() => categories.find((c) => c.id === form.categoryId) ?? null, [categories, form.categoryId]);
-  const variantField = variantFieldOf(category);
+  const vFields = variantFieldsOf(category);
+  const freeColour = !colourIsVariant(category);
+  const showSizeChart = needsSizeChart(category);
+  // No variant fields and no size chart (e.g. bags): no Size column; every variant is sent as "One Size".
+  const showSizeBox = vFields.length > 0 || showSizeChart;
+
+  // Categories without variant fields: an empty size becomes "One Size" (one-piece products).
+  const noVariantFields = !!category && category.fieldsLoaded !== false && vFields.length === 0;
+  useEffect(() => {
+    if (!noVariantFields) return;
+    setForm((f) =>
+      f.variants.some((v) => !v.size.trim())
+        ? { ...f, variants: f.variants.map((v) => (v.size.trim() ? v : { ...v, size: "One Size" })) }
+        : f,
+    );
+  }, [noVariantFields, form.categoryId]);
   const detailFields = detailFieldsOf(category);
   const chart = sizeCharts.find((c) => c.id === form.sizeChartId);
   const checklist = submitChecklist(form, category);
 
-  if (productId && loaded && !product) {
+  if (productId && detail.state === "loading") {
+    return (
+      <div className="flex flex-col gap-5">
+        <PageHeader title="Product" crumb="Products" />
+        <Panel>
+          <EmptyState>Loading...</EmptyState>
+        </Panel>
+      </div>
+    );
+  }
+
+  if (productId && detail.state === "error") {
+    return (
+      <div className="flex flex-col gap-5">
+        <PageHeader title="Product" crumb="Products" />
+        <Panel>
+          <EmptyState>
+            {detail.message}{" "}
+            <button type="button" className="cursor-pointer text-primary underline" onClick={loadDetail}>
+              Try again
+            </button>
+          </EmptyState>
+        </Panel>
+      </div>
+    );
+  }
+
+  if (productId && (detail.state === "missing" || !product)) {
     return (
       <div className="flex flex-col gap-5">
         <PageHeader title="Product not found" crumb="Products" />
@@ -268,7 +362,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
   /* ---- category & details ---- */
   const pickCategory = (categoryId: string) => {
     // Fields belong to the category, so its old answers are dropped.
-    patch({ categoryId, attributes: {} });
+    patch({ categoryId, attributes: {}, variants: form.variants.map((v) => ({ ...v, options: undefined })) });
     clearError("categoryId", "attributes", "attributeErrors");
   };
   const setAttribute = (key: string, v: AttributeValue | undefined) => {
@@ -285,6 +379,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
   };
 
   /* ---- variants ---- */
+  const setOption = (v: VariantDraft, key: string, value: string) => setVariant(v.id, { options: { ...v.options, [key]: value } });
   const setVariant = (id: string, p: Partial<VariantDraft>) => {
     patch({ variants: form.variants.map((v) => (v.id === id ? { ...v, ...p } : v)) });
     clearError("variants");
@@ -292,20 +387,34 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
   const addVariant = () => {
     if (form.variants.length >= MAX_VARIANTS) return;
     // A new row starts with the last row's colour and prices, since they are usually the same.
-    patch({ variants: [...form.variants, { ...newVariant(form.variants.at(-1)), reserved: 0 }] });
+    const size = vFields.length ? "" : "One Size";
+    setForm((f) => ({ ...f, variants: [...f.variants, { ...newVariant(f.variants.at(-1), size), reserved: 0 }] }));
   };
-  const removeVariant = (id: string) => patch({ variants: form.variants.filter((v) => v.id !== id) });
+  const removeVariant = (id: string) => setForm((f) => ({ ...f, variants: f.variants.filter((v) => v.id !== id) }));
 
   /* ---- photos ---- */
-  const onFiles = (files: FileList | null) => {
+  /** Uploads with POST /media/upload (purpose PRODUCT_IMAGE, 5 per call) and keeps the keys in order. */
+  const onFiles = async (files: FileList | null) => {
     if (!files?.length) return;
-    // TODO(api): upload with POST /media/upload (purpose PRODUCT_IMAGE, up to 5 per call) and keep each key, in order.
-    const urls = Array.from(files)
-      .filter((f) => f.type.startsWith("image/"))
-      .map((f) => URL.createObjectURL(f));
-    patch({ images: [...form.images, ...urls].slice(0, MAX_PHOTOS) });
-    clearError("images");
+    const room = MAX_PHOTOS - form.images.length - uploading;
+    const picked = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    const tooBig = picked.filter((f) => f.size > MAX_PHOTO_BYTES);
+    const ok = picked.filter((f) => f.size <= MAX_PHOTO_BYTES).slice(0, Math.max(0, room));
+    if (tooBig.length) toast({ title: "Each photo must be 10 MB or smaller.", variant: "destructive" });
+    if (!ok.length) return;
+    setUploading((n) => n + ok.length);
+    try {
+      const uploaded = await mediaApi.upload(ok, { purpose: "PRODUCT_IMAGE" });
+      setPreviews((p) => ({ ...p, ...Object.fromEntries(uploaded.map((u, i) => [u.key, URL.createObjectURL(ok[i])])) }));
+      setForm((cur) => ({ ...cur, images: [...cur.images, ...uploaded.map((u) => u.key)].slice(0, MAX_PHOTOS) }));
+      clearError("images");
+    } catch (e) {
+      toast({ title: uploadErrorMessage(e), variant: "destructive" });
+    } finally {
+      setUploading((n) => n - ok.length);
+    }
   };
+  const photoSrc = (key: string) => previews[key] ?? product?.imageUrls?.[key] ?? fileUrl(key) ?? key;
   const moveImage = (from: number, to: number) => {
     if (from === to) return;
     const next = [...form.images];
@@ -321,7 +430,13 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
       ...form,
       name: form.name.trim(),
       description: form.description.trim(),
-      variants: form.variants.map((v) => ({ ...v, sku: v.sku.trim(), size: v.size.trim(), colour: v.colour.trim() })),
+      variants: form.variants.map((v) =>
+        withVariantLabels(
+          { ...v, sku: v.sku.trim(), size: showSizeBox ? v.size.trim() : "One Size", colour: v.colour.trim() },
+          category,
+        ),
+      ),
+      sizeChartId: showSizeChart ? form.sizeChartId : "",
     };
     const errs = validateProduct(payload, mode, category);
     setErrors(errs);
@@ -329,9 +444,17 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
       toast({ title: "Please fix the highlighted fields", variant: "destructive" });
       return;
     }
+    if (uploading) {
+      toast({ title: "Wait for the photos to finish uploading.", variant: "destructive" });
+      return;
+    }
     const res = await saveProduct(product?.id ?? null, payload, mode);
     toast({ title: res.message, variant: res.success ? "default" : "destructive" });
-    if (!res.success) return;
+    // Saved but not submitted: open the draft so a retry does not create a second product.
+    if (!res.success) {
+      if (!product && res.product) router.replace(`/products/${res.product.id}/edit`);
+      return;
+    }
     if (mode === "SUBMIT") router.push("/products");
     else if (!product && res.product) router.replace(`/products/${res.product.id}/edit`);
   };
@@ -341,16 +464,24 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
   const previewTitle = form.metaTitle?.trim() || [form.name.trim(), shopName].filter(Boolean).join(" | ") || "Product name";
   const previewDesc = form.metaDescription?.trim() || form.description.trim() || "Product description shows here.";
 
-  const actions = !readOnly && (
-    <>
-      <Btn className="border border-input bg-white" onClick={() => handleSave("DRAFT")} disabled={saving}>
-        Save draft
+  // Live and in-review products are only saved (a live one goes back to review by itself); drafts and rejected ones can be submitted.
+  const submittable = !product || canSubmit(product);
+  const actions =
+    !readOnly &&
+    (submittable ? (
+      <>
+        <Btn className="border border-input bg-white" onClick={() => handleSave("DRAFT")} disabled={saving}>
+          Save draft
+        </Btn>
+        <Btn primary onClick={() => handleSave("SUBMIT")} disabled={saving}>
+          {saving ? "Saving..." : "Submit for approval"}
+        </Btn>
+      </>
+    ) : (
+      <Btn primary onClick={() => handleSave("DRAFT")} disabled={saving}>
+        {saving ? "Saving..." : "Save changes"}
       </Btn>
-      <Btn primary onClick={() => handleSave("SUBMIT")} disabled={saving}>
-        {saving ? "Saving..." : "Submit for approval"}
-      </Btn>
-    </>
-  );
+    ));
 
   return (
     <div className="flex flex-col gap-5">
@@ -377,9 +508,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
       )}
       {readOnly && (
         <Panel className="bg-secondary text-sm text-muted-foreground">
-          {status === "SUBMITTED"
-            ? "Aariy staff are reviewing this product. You can change it after the review."
-            : "This product was listed by Aariy staff. Contact Aariy to change it."}
+          This product is archived. It is no longer in your store and cannot be edited.
         </Panel>
       )}
 
@@ -410,14 +539,22 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                 error={errors.categoryId}
                 hint="Only categories without sub-categories can be picked. Picking one loads its fields below."
               >
-                <select id="p-cat" className={fieldClass} value={form.categoryId} onChange={(e) => pickCategory(e.target.value)}>
-                  <option value="">Select a category</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.path}
-                    </option>
-                  ))}
-                </select>
+                <CategoryPicker
+                  id="p-cat"
+                  categories={categories}
+                  value={form.categoryId}
+                  onChange={pickCategory}
+                  loading={optionsLoading}
+                  invalid={!!errors.categoryId}
+                />
+                {optionsError && (
+                  <p className="m-0 text-xs text-destructive">
+                    {optionsError}{" "}
+                    <button type="button" className="cursor-pointer text-primary underline" onClick={() => fetchFormOptions()}>
+                      Try again
+                    </button>
+                  </p>
+                )}
               </FormField>
               <FormField label="Description" htmlFor="p-desc" required error={errors.description}>
                 <textarea
@@ -498,7 +635,8 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                     : "Pick a category above to see its details."}
                 </p>
               </div>
-              {category && detailFields.length > 0 && (
+              {category?.fieldsLoaded === false && <p className="m-0 text-[13px] text-muted-foreground">Loading details...</p>}
+              {category && category.fieldsLoaded !== false && detailFields.length > 0 && (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {detailFields.map((f) => (
                     <AttributeInput
@@ -511,7 +649,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                   ))}
                 </div>
               )}
-              {category && detailFields.length === 0 && (
+              {category && category.fieldsLoaded !== false && detailFields.length === 0 && (
                 <p className="m-0 text-[13px] text-muted-foreground">This category has no extra details.</p>
               )}
             </Panel>
@@ -521,7 +659,8 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
               <div className="flex flex-col gap-1.5">
                 <PanelTitle className="mb-0 text-base">Variants</PanelTitle>
                 <p className="m-0 text-[13px] text-muted-foreground">
-                  One row for each size and colour you sell. Stock is what you have on hand.
+                  {showSizeBox ? "One row for each size and colour you sell." : "One row for each colour you sell."} Stock is
+                  what you have on hand.
                 </p>
               </div>
               {/* relative: keeps the hidden "Remove" header label inside the scroll box. */}
@@ -529,10 +668,18 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                 <table className="w-full min-w-[860px] border-collapse text-sm">
                   <thead>
                     <tr className="text-left text-xs font-semibold text-muted-foreground">
-                      <th className="whitespace-nowrap pb-2 pr-2">
-                        {variantField?.label ?? "Size"} <span className="text-destructive">*</span>
-                      </th>
-                      <th className="whitespace-nowrap pb-2 pr-2">Colour</th>
+                      {vFields.length ? (
+                        vFields.map((vf) => (
+                          <th key={vf.key} className="whitespace-nowrap pb-2 pr-2">
+                            {vf.label} <span className="text-destructive">*</span>
+                          </th>
+                        ))
+                      ) : showSizeBox ? (
+                        <th className="whitespace-nowrap pb-2 pr-2">
+                          Size <span className="text-destructive">*</span>
+                        </th>
+                      ) : null}
+                      {freeColour && <th className="whitespace-nowrap pb-2 pr-2">Colour</th>}
                       <th className="whitespace-nowrap pb-2 pr-2">
                         SKU <span className="text-destructive">*</span>
                       </th>
@@ -554,40 +701,57 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                   <tbody>
                     {form.variants.map((v, i) => (
                       <tr key={v.id}>
-                        <td className="py-1.5 pr-2">
-                          {variantField?.options?.length ? (
-                            <select
-                              aria-label={`Size, row ${i + 1}`}
-                              className={cellInput}
-                              value={v.size}
-                              onChange={(e) => setVariant(v.id, { size: e.target.value })}
-                            >
-                              <option value="">Select</option>
-                              {variantField.options.map((o) => (
-                                <option key={o} value={o}>
-                                  {o}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
+                        {vFields.length ? (
+                          vFields.map((vf) => (
+                            <td key={vf.key} className="py-1.5 pr-2">
+                              {vf.options?.length ? (
+                                <select
+                                  aria-label={`${vf.label}, row ${i + 1}`}
+                                  className={cn(cellInput, "min-w-[96px]")}
+                                  value={v.options?.[vf.key] ?? ""}
+                                  onChange={(e) => setOption(v, vf.key, e.target.value)}
+                                >
+                                  <option value="">Select</option>
+                                  {vf.options.map((o) => (
+                                    <option key={o} value={o}>
+                                      {o}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  aria-label={`${vf.label}, row ${i + 1}`}
+                                  className={cellInput}
+                                  maxLength={60}
+                                  value={v.options?.[vf.key] ?? ""}
+                                  onChange={(e) => setOption(v, vf.key, e.target.value)}
+                                />
+                              )}
+                            </td>
+                          ))
+                        ) : showSizeBox ? (
+                          <td className="py-1.5 pr-2">
                             <input
                               aria-label={`Size, row ${i + 1}`}
                               className={cellInput}
                               maxLength={60}
+                              placeholder="One Size"
                               value={v.size}
                               onChange={(e) => setVariant(v.id, { size: e.target.value })}
                             />
-                          )}
-                        </td>
-                        <td className="py-1.5 pr-2">
-                          <input
-                            aria-label={`Colour, row ${i + 1}`}
-                            className={cellInput}
-                            maxLength={40}
-                            value={v.colour}
-                            onChange={(e) => setVariant(v.id, { colour: e.target.value })}
-                          />
-                        </td>
+                          </td>
+                        ) : null}
+                        {freeColour && (
+                          <td className="py-1.5 pr-2">
+                            <input
+                              aria-label={`Colour, row ${i + 1}`}
+                              className={cellInput}
+                              maxLength={40}
+                              value={v.colour}
+                              onChange={(e) => setVariant(v.id, { colour: e.target.value })}
+                            />
+                          </td>
+                        )}
                         <td className="py-1.5 pr-2">
                           <input
                             aria-label={`SKU, row ${i + 1}`}
@@ -800,9 +964,9 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                 </p>
               </div>
               <div className="grid grid-cols-3 gap-2.5">
-                {form.images.map((src, i) => (
+                {form.images.map((key, i) => (
                   <div
-                    key={src}
+                    key={key}
                     draggable={!readOnly}
                     onDragStart={() => setDragIndex(i)}
                     onDragOver={(e) => e.preventDefault()}
@@ -817,7 +981,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                     )}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={src} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
+                    <img src={photoSrc(key)} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
                     {i === 0 && (
                       <span className="absolute bottom-1.5 left-1.5 rounded bg-foreground px-1.5 py-0.5 text-[11px] font-semibold text-white">
                         Cover
@@ -835,7 +999,15 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                     )}
                   </div>
                 ))}
-                {!readOnly && form.images.length < MAX_PHOTOS && (
+                {Array.from({ length: uploading }, (_, i) => (
+                  <div
+                    key={`uploading-${i}`}
+                    className="flex aspect-[3/4] items-center justify-center rounded-lg bg-[#EFE3DB] text-xs text-muted-foreground"
+                  >
+                    Uploading...
+                  </div>
+                ))}
+                {!readOnly && form.images.length + uploading < MAX_PHOTOS && (
                   <button
                     type="button"
                     aria-label="Add photos"
@@ -861,64 +1033,77 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
               {errors.images && <p className="m-0 text-xs text-destructive">{errors.images}</p>}
             </Panel>
 
-            {/* Size chart */}
+            {/* Collections: the vendor's own (collectionIds); Aariy ones are locked */}
             <Panel className="flex flex-col gap-4 p-6">
-              <div className="flex flex-col gap-1.5">
-                <PanelTitle className="mb-0 text-base">Size chart</PanelTitle>
-                <p className="m-0 text-[13px] text-muted-foreground">
-                  Charts belong to your brand and are shared by its products. Needed to submit.
-                </p>
-              </div>
-              <FormField label="Choose a chart" htmlFor="p-sc" error={errors.sizeChartId}>
-                <select
-                  id="p-sc"
-                  className={fieldClass}
-                  value={form.sizeChartId ?? ""}
-                  onChange={(e) => {
-                    patch({ sizeChartId: e.target.value });
-                    clearError("sizeChartId");
-                  }}
-                >
-                  <option value="">{sizeCharts.length ? "Select a chart" : "No charts yet"}</option>
-                  {sizeCharts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.unit === "IN" ? "inch" : "cm"})
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-              {chart && (
-                <div className="overflow-x-auto rounded-lg bg-[#FBF8F6]">
-                  <table className="w-full border-collapse text-[13px]">
-                    <thead>
-                      <tr>
-                        {chart.columns.map((c) => (
-                          <th key={c} className="px-2.5 pb-1.5 pt-2.5 text-left text-xs font-semibold text-muted-foreground">
-                            {c}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {chart.rows.map((r, ri) => (
-                        <tr key={ri}>
-                          {r.map((x, ci) => (
-                            <td key={ci} className={cn("px-2.5 py-1.5", ri === chart.rows.length - 1 && "pb-2.5")}>
-                              {x}
-                            </td>
+              <PanelTitle className="mb-0 text-base">Collections</PanelTitle>
+              <CollectionsPicker
+                value={form.collectionIds ?? []}
+                onChange={(ids) => patch({ collectionIds: ids })}
+                linked={product?.collections}
+                disabled={readOnly}
+              />
+            </Panel>
+
+            {/* Size chart: only for categories that need one (category.requiresSizeChart) */}
+            {showSizeChart && (
+              <Panel className="flex flex-col gap-4 p-6">
+                <div className="flex flex-col gap-1.5">
+                  <PanelTitle className="mb-0 text-base">Size chart</PanelTitle>
+                  <p className="m-0 text-[13px] text-muted-foreground">
+                    Charts belong to your brand and are shared by its products. Needed to submit.
+                  </p>
+                </div>
+                <FormField label="Choose a chart" htmlFor="p-sc" error={errors.sizeChartId}>
+                  <select
+                    id="p-sc"
+                    className={fieldClass}
+                    value={form.sizeChartId ?? ""}
+                    onChange={(e) => {
+                      patch({ sizeChartId: e.target.value });
+                      clearError("sizeChartId");
+                    }}
+                  >
+                    <option value="">{sizeCharts.length ? "Select a chart" : "No charts yet"}</option>
+                    {sizeCharts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.unit === "IN" ? "inch" : "cm"})
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+                {chart && (
+                  <div className="overflow-x-auto rounded-lg bg-[#FBF8F6]">
+                    <table className="w-full border-collapse text-[13px]">
+                      <thead>
+                        <tr>
+                          {chart.columns.map((c) => (
+                            <th key={c} className="px-2.5 pb-1.5 pt-2.5 text-left text-xs font-semibold text-muted-foreground">
+                              {c}
+                            </th>
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {chart.rows.map((r, ri) => (
+                          <tr key={ri}>
+                            {r.map((x, ci) => (
+                              <td key={ci} className={cn("px-2.5 py-1.5", ri === chart.rows.length - 1 && "pb-2.5")}>
+                                {x}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {!readOnly && (
+                  <Btn className="min-h-10 border border-[#F1D5C7] bg-[#FBEDE6] py-2 text-[#8A3716]" onClick={() => setChartOpen(true)}>
+                    + New size chart
+                  </Btn>
+                )}
+              </Panel>
               )}
-              {!readOnly && (
-                <Btn className="min-h-10 border border-[#F1D5C7] bg-[#FBEDE6] py-2 text-[#8A3716]" onClick={() => setChartOpen(true)}>
-                  + New size chart
-                </Btn>
-              )}
-            </Panel>
 
             {/* Before submitting */}
             <Panel className="flex flex-col gap-4 p-6">
@@ -936,8 +1121,11 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                 ))}
               </ul>
               <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                Save draft works any time. Submit for approval sends the product to Aariy staff; it goes live once they approve
-                it, and you get an email.
+                {submittable
+                  ? "Save draft works any time. Submit for approval sends the product to Aariy staff; it goes live once they approve it, and you get an email."
+                  : status === "APPROVED"
+                    ? "Changes to a live product go back to review when you save. Stock changes do not."
+                    : "This product is in review. Your changes are saved to it."}
               </p>
             </Panel>
           </div>

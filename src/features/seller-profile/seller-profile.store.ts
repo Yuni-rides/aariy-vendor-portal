@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { AUTH_BYPASS } from "@/features/auth/auth.mock";
 import { sellerProfileApi } from "./seller-profile.api";
+import { saveBrandIdFrom } from "@/shared/lib/brand-id";
 import { SELLER_PROFILE_MOCK } from "./seller-profile.mock";
 import { normalizeProfile } from "./seller-profile.helpers";
 import type { SaveResult, SellerProfilePayload, SellerProfileResponse } from "./seller-profile.types";
@@ -31,6 +32,7 @@ export const useSellerProfileStore = create<SellerProfileStore>((set) => ({
       }
       const res = await sellerProfileApi.get();
       if (!res.status || !res.data) throw { response: { data: res } };
+      saveBrandIdFrom(res.data);
       set({ data: normalizeProfile(res.data), loading: false });
     } catch (e) {
       set({ error: messageOf(e, "Could not load your profile. Try again."), loading: false });

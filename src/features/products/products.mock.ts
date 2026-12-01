@@ -5,16 +5,21 @@ const FABRIC = (options: string[]): CategoryField => ({ key: "fabric", label: "F
 const PIECES: CategoryField = { key: "no_of_pieces", label: "No of pieces", type: "NUMBER", required: true };
 const EMBROIDERY: CategoryField = { key: "embroidery", label: "Embroidery details", type: "TEXT" };
 const STITCHED: CategoryField = { key: "stitched", label: "Stitched", type: "YES_NO" };
+const COLOR: CategoryField = { key: "color", label: "Color", type: "DROPDOWN", isVariant: true, options: ["Maroon", "Black", "Teal", "Ivory"] };
+const OCCASION: CategoryField = { key: "occasion", label: "Occasion", type: "MULTI_SELECT", options: ["Casual", "Eid", "Wedding", "Festive"] };
+const BAG_MATERIAL: CategoryField = { key: "bag_material", label: "Bag material", type: "DROPDOWN", required: true, options: ["Velvet", "Satin", "Leather"] };
 const WORK: CategoryField = { key: "work_type", label: "Work type (choose any)", type: "MULTI_SELECT", options: ["Zari", "Mirror", "Sequins", "Gota", "Thread"] };
 
 // TODO(api): replace with GET /seller/categories (leaf only) and GET /seller/categories/:id/fields
 export const LEAF_CATEGORIES_MOCK: LeafCategory[] = [
-  { id: "cat-kurta-set", name: "Kurta set", path: "Women › Clothing › Eastern Ready to wear › Kurta set", fields: [SIZE, FABRIC(["Lawn", "Cotton", "Khaddar", "Linen"]), PIECES, EMBROIDERY, STITCHED, WORK] },
+  { id: "cat-kurta-set", name: "Kurta set", path: "Women › Clothing › Eastern Ready to wear › Kurta set", fields: [OCCASION, SIZE, COLOR, FABRIC(["Lawn", "Cotton", "Khaddar", "Linen"]), PIECES, EMBROIDERY, STITCHED, WORK] },
   { id: "cat-maxi", name: "Maxi", path: "Women › Clothing › Eastern Ready to wear › Maxi", fields: [SIZE, FABRIC(["Chiffon", "Silk", "Net", "Organza"]), EMBROIDERY, WORK] },
   { id: "cat-pishwas", name: "Pishwas", path: "Women › Clothing › Eastern Ready to wear › Pishwas", fields: [SIZE, FABRIC(["Cotton", "Silk", "Chiffon"]), EMBROIDERY] },
   { id: "cat-sharara", name: "Sharara", path: "Women › Clothing › Eastern Ready to wear › Sharara", fields: [SIZE, FABRIC(["Cotton", "Silk", "Net"]), PIECES, WORK] },
   { id: "cat-kaftan", name: "Kaftan", path: "Women › Clothing › Eastern Ready to wear › Kaftan", fields: [SIZE, FABRIC(["Silk", "Chiffon", "Georgette"])] },
   // No variant field: the variants table shows plain Size and Colour text boxes.
+  // No variant field and no size chart.
+  { id: "cat-clutch", name: "Clutch", path: "Women › Accessories › Bags › Clutch", requiresSizeChart: false, fields: [OCCASION, BAG_MATERIAL] },
   { id: "cat-unstitched", name: "Unstitched 3pc", path: "Women › Clothing › Unstitched › Unstitched 3pc", fields: [FABRIC(["Lawn", "Khaddar", "Karandi"]), PIECES, EMBROIDERY] },
 ];
 

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import Cookies from "js-cookie";
+import { clearBrandId, saveBrandIdFrom } from "@/shared/lib/brand-id";
 import { authApi } from "./auth.api";
 import { AuthResult, AuthUser, ChangePasswordDto, LoginDto, PermissionMap, RegisterDto, ResetPasswordDto, SellerSession, SetPasswordDto } from "./auth.types";
 import {
@@ -124,6 +125,12 @@ export const useAuthStore = create<AuthStore>()(
           }
           const d = res.data;
           set({ ...startSession(d.accessToken, userFromSession(d), d.refreshToken), loading: false });
+          // Keep the brand id for products and size charts (GET /seller/onboarding -> prefill.brands[0].id).
+          clearBrandId();
+          import("@/features/seller-profile/seller-profile.api")
+            .then(({ sellerProfileApi }) => sellerProfileApi.get())
+            .then((r) => saveBrandIdFrom(r?.data))
+            .catch(() => undefined);
           return { success: true, message: res.message };
         } catch (e: any) {
           const msg = message(e, "Wrong email or password.");
@@ -189,6 +196,7 @@ export const useAuthStore = create<AuthStore>()(
           console.error("Logout API failed", error);
         } finally {
           Cookies.remove("token");
+          clearBrandId();
           localStorage.removeItem("auth-storage");
           set({ user: null, accessToken: null, refreshToken: null });
           window.location.href = "/login";
@@ -202,6 +210,7 @@ export const useAuthStore = create<AuthStore>()(
 
       endSession: () => {
         Cookies.remove("token");
+        clearBrandId();
         localStorage.removeItem("auth-storage");
         set({ user: null, accessToken: null, refreshToken: null });
         if (!window.location.pathname.startsWith("/login")) {
