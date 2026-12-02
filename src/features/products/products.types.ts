@@ -79,9 +79,9 @@ export type Product = {
   /** Search engine listing. Empty means name and description are used. */
   metaTitle?: string;
   metaDescription?: string;
-  /** The vendor's own collections this product is in (sent as collectionIds; replaces the whole list). */
+  /** Collections this product is in (sent as collectionIds; replaces the whole list). */
   collectionIds?: string[];
-  /** Every collection the product is in, from GET /seller/products/:id (Aariy ones are read-only). */
+  /** Every collection the product is in, from GET /seller/products/:id. */
   collections?: ProductCollectionRef[];
   /** Made by the server from the brand and product name. */
   slug?: string;

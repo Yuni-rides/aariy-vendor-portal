@@ -1033,7 +1033,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
               {errors.images && <p className="m-0 text-xs text-destructive">{errors.images}</p>}
             </Panel>
 
-            {/* Collections: the vendor's own (collectionIds); Aariy ones are locked */}
+            {/* Collections: any Aariy collection (collectionIds, the full list) */}
             <Panel className="flex flex-col gap-4 p-6">
               <PanelTitle className="mb-0 text-base">Collections</PanelTitle>
               <CollectionsPicker

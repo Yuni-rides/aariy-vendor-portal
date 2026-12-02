@@ -32,7 +32,8 @@ import { colourIsVariant, needsSizeChart, variantFieldsOf } from "./products.hel
  *   PATCH /seller/variants/:id/stock           { mode: "absolute" | "delta", value }
  *   POST /seller/products/:id/archive          hide from the store (never deleted)
  *
- * collectionIds (POST / PATCH): the vendor's collections; a PATCH replaces the whole list, [] removes all.
+ * collectionIds (POST / PATCH): Aariy collections (GET /seller/collections?view=all); the list replaces the old one,
+ * [] removes all, leaving it out changes nothing. Max 20.
  *
  * Prices go out in paisa (Rs × 100) and come back in paisa.
  */
@@ -177,7 +178,7 @@ export function productBody(p: SaveProductPayload, brandId: string, category?: L
       barcode: text(v.barcode),
     })),
     imageKeys: p.images,
-    // Collections the vendor picked (own or Aariy); links Aariy staff made stay on the backend.
+    // The full list: the collections the product was already in come along, or they would be removed.
     collectionIds: p.collectionIds,
   };
 }
@@ -272,7 +273,7 @@ export function productFrom(d: any): Product {
     metaTitle: d.metaTitle ?? undefined,
     metaDescription: d.metaDescription ?? undefined,
     collections,
-    collectionIds: collections.filter((c) => c.owner === "BRAND").map((c) => c.id),
+    collectionIds: collections.map((c) => c.id),
     addedBy: addedByFrom(d.addedBy),
     status: d.status ?? "DRAFT",
     rejectionReason: d.rejectionReason ?? null,

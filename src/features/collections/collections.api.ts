@@ -2,23 +2,24 @@ import { http } from "@/shared/api/http";
 import { fileUrl } from "@/shared/lib/file-url";
 import type {
   Collection,
-  CollectionForm,
   CollectionListMeta,
   CollectionListQuery,
-  CollectionOwner,
+  CollectionRequest,
+  CollectionRequestForm,
+  CollectionRequestStatus,
   ProductCollectionRef,
+  RequestListQuery,
 } from "./collections.types";
 
 /**
- * Seller collections (a group of products shown on the storefront, e.g. "Eid Edit").
+ * Collections (made by Aariy only).
  *
- *   GET    /seller/collections?page&limit&search&isActive   own collections (inactive too) + active Aariy ones
- *   POST   /seller/collections                              create; brandId is set by the backend
- *   PATCH  /seller/collections/:id                          changed fields only; imageKey: null removes the banner
- *   DELETE /seller/collections/:id                          products stay, they only leave the collection
+ *   GET  /seller/collections?view=all&page&limit&search                    active collections of the vendor's market
+ *   GET  /seller/collections?view=requested&status&page&limit&search       the vendor's requests, newest first
+ *   POST /seller/collections/requests  { name, description?, productIds? }  ask Aariy for a new collection
  *
- * Banner: POST /media/upload with purpose COLLECTION_IMAGE, then send data[0].key as imageKey.
- * Products join collections through collectionIds on POST / PATCH /seller/products.
+ * Products join collections through collectionIds on POST / PATCH /seller/products
+ * (the list replaces the old one, [] removes all, max 20).
  */
 
 type ApiResult<T> = { status: boolean; code?: string; message: string; data?: T };
@@ -26,9 +27,9 @@ type ApiResult<T> = { status: boolean; code?: string; message: string; data?: T 
 export const NAME_MIN = 2;
 export const NAME_MAX = 120;
 export const DESCRIPTION_MAX = 2000;
-export const META_TITLE_MAX = 70;
-export const META_DESCRIPTION_MAX = 160;
-/** A product can be in at most this many collections (Aariy ones included). */
+/** A request can carry at most this many products. */
+export const MAX_REQUEST_PRODUCTS = 100;
+/** A product can be in at most this many collections. */
 export const MAX_COLLECTIONS_PER_PRODUCT = 20;
 
 const unwrap = <T>(res: { data: ApiResult<T> }): T => {
@@ -36,34 +37,40 @@ const unwrap = <T>(res: { data: ApiResult<T> }): T => {
   return res.data.data as T;
 };
 
-const ownerOf = (o: any): CollectionOwner => (o === "AARIY" ? "AARIY" : "BRAND");
-
 export function collectionFrom(c: any): Collection {
-  const owner = ownerOf(c?.owner);
   return {
     id: c.id,
     name: c.name ?? "",
     slug: c.slug ?? "",
     description: c.description ?? "",
     image: fileUrl(c.image) ?? fileUrl(c.imageKey),
-    imageKey: c.imageKey ?? null,
-    isActive: c.isActive !== false,
-    sortOrder: Number(c.sortOrder ?? 0),
-    metaTitle: c.metaTitle ?? "",
-    metaDescription: c.metaDescription ?? "",
-    owner,
-    brandName: c.brand?.name ?? undefined,
     productCount: Number(c.productCount ?? 0),
-    canEdit: typeof c.canEdit === "boolean" ? c.canEdit : owner === "BRAND",
+    myProducts: Number(c.myProducts ?? 0),
+    mine: c.mine === true,
     updatedAt: c.updatedAt ?? "",
   };
 }
 
+const STATUSES: CollectionRequestStatus[] = ["PENDING", "APPROVED", "REJECTED"];
+
+export function requestFrom(r: any): CollectionRequest {
+  const productIds = Array.isArray(r.productIds) ? r.productIds.filter((x: any) => typeof x === "string") : [];
+  return {
+    id: r.id,
+    name: r.name ?? "",
+    description: r.description ?? "",
+    status: STATUSES.includes(r.status) ? r.status : "PENDING",
+    rejectionReason: r.rejectionReason ?? null,
+    productIds,
+    productCount: Number(r.productCount ?? productIds.length),
+    collection: r.collection?.id ? { id: r.collection.id, name: r.collection.name ?? "", slug: r.collection.slug ?? "" } : null,
+    createdAt: r.createdAt ?? "",
+  };
+}
+
 /** The answer is { data: rows, meta } (rows may also come as a bare array). */
-export function collectionListFrom(d: any, q: CollectionListQuery) {
-  const rows = (Array.isArray(d) ? d : Array.isArray(d?.data) ? d.data : Array.isArray(d?.items) ? d.items : []).map(
-    collectionFrom,
-  );
+function pageFrom<T>(d: any, q: CollectionListQuery, map: (x: any) => T) {
+  const rows = (Array.isArray(d) ? d : Array.isArray(d?.data) ? d.data : Array.isArray(d?.items) ? d.items : []).map(map);
   const m = d?.meta ?? {};
   const total = Number(m.total ?? rows.length);
   const limit = Number(m.limit ?? q.limit) || q.limit;
@@ -77,92 +84,49 @@ export function collectionListFrom(d: any, q: CollectionListQuery) {
   return { rows, meta };
 }
 
+export const collectionListFrom = (d: any, q: CollectionListQuery) => pageFrom(d, q, collectionFrom);
+export const requestListFrom = (d: any, q: CollectionListQuery) => pageFrom(d, q, requestFrom);
+
 export const productCollectionsFrom = (list: any): ProductCollectionRef[] =>
   (Array.isArray(list) ? list : [])
     .filter((c) => c?.id)
-    .map((c) => ({ id: c.id, name: c.name ?? "", slug: c.slug ?? undefined, owner: ownerOf(c.owner) }));
+    .map((c) => ({ id: c.id, name: c.name ?? "", slug: c.slug ?? undefined }));
 
-export const formOf = (c?: Collection | null): CollectionForm => ({
-  name: c?.name ?? "",
-  slug: c?.slug ?? "",
-  description: c?.description ?? "",
-  imageKey: c?.imageKey ?? null,
-  isActive: c?.isActive ?? true,
-  sortOrder: c?.sortOrder ?? 0,
-  metaTitle: c?.metaTitle ?? "",
-  metaDescription: c?.metaDescription ?? "",
-});
-
-const text = (s: string) => (s.trim() ? s.trim() : undefined);
-
-/** POST body. Empty optional fields are left out (slug then comes from the name). */
-export const createBody = (f: CollectionForm) => ({
+/** POST body. An empty description and an empty product list are left out. */
+export const requestBody = (f: CollectionRequestForm) => ({
   name: f.name.trim(),
-  slug: text(f.slug),
-  description: text(f.description),
-  imageKey: f.imageKey ?? undefined,
-  isActive: f.isActive,
-  sortOrder: f.sortOrder,
-  metaTitle: text(f.metaTitle),
-  metaDescription: text(f.metaDescription),
+  description: f.description.trim() || undefined,
+  productIds: f.productIds.length ? f.productIds : undefined,
 });
 
-/** PATCH body: only what changed. Cleared text goes as null, a removed banner as imageKey: null. */
-export function collectionChanges(before: CollectionForm, after: CollectionForm) {
-  const patch: Record<string, unknown> = {};
-  (Object.keys(after) as (keyof CollectionForm)[]).forEach((k) => {
-    const a = typeof after[k] === "string" ? (after[k] as string).trim() : after[k];
-    const b = typeof before[k] === "string" ? (before[k] as string).trim() : before[k];
-    if (a === b) return;
-    // An emptied slug is not sent: the backend keeps the one it has.
-    if (k === "slug" && a === "") return;
-    patch[k] = a === "" ? null : a;
-  });
-  return patch;
-}
-
-export function validateCollection(f: CollectionForm): Partial<Record<keyof CollectionForm, string>> {
-  const e: Partial<Record<keyof CollectionForm, string>> = {};
+export function validateRequest(f: CollectionRequestForm): Partial<Record<keyof CollectionRequestForm, string>> {
+  const e: Partial<Record<keyof CollectionRequestForm, string>> = {};
   const name = f.name.trim();
   if (name.length < NAME_MIN) e.name = `Enter a name of at least ${NAME_MIN} characters.`;
   else if (name.length > NAME_MAX) e.name = `Use at most ${NAME_MAX} characters.`;
-  if (f.slug.trim() && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(f.slug.trim()))
-    e.slug = "Use small letters, numbers and dashes only, e.g. eid-edit-2026.";
   if (f.description.length > DESCRIPTION_MAX) e.description = `Use at most ${DESCRIPTION_MAX} characters.`;
-  if (f.metaTitle.length > META_TITLE_MAX) e.metaTitle = `Use at most ${META_TITLE_MAX} characters.`;
-  if (f.metaDescription.length > META_DESCRIPTION_MAX) e.metaDescription = `Use at most ${META_DESCRIPTION_MAX} characters.`;
-  if (!Number.isInteger(f.sortOrder) || f.sortOrder < 0) e.sortOrder = "Use a whole number, 0 or more.";
+  if (f.productIds.length > MAX_REQUEST_PRODUCTS) e.productIds = `Pick at most ${MAX_REQUEST_PRODUCTS} products.`;
   return e;
 }
 
-/** "Eid Edit 2026" -> "eid-edit-2026" (preview only; the backend makes the real slug). */
-export const slugOf = (name: string) =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+const paramsOf = (q: object) => Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== ""));
 
 export const collectionsApi = {
-  list: async (q: CollectionListQuery) => {
-    const params = Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== ""));
-    return collectionListFrom(unwrap(await http.get<ApiResult<any>>("/seller/collections", { params })), q);
-  },
+  list: async (q: CollectionListQuery) =>
+    collectionListFrom(
+      unwrap(await http.get<ApiResult<any>>("/seller/collections", { params: paramsOf({ view: "all", ...q }) })),
+      q,
+    ),
 
-  create: async (f: CollectionForm) => {
-    const res = await http.post<ApiResult<any>>("/seller/collections", createBody(f));
+  requests: async (q: RequestListQuery) =>
+    requestListFrom(
+      unwrap(await http.get<ApiResult<any>>("/seller/collections", { params: paramsOf({ view: "requested", ...q }) })),
+      q,
+    ),
+
+  request: async (f: CollectionRequestForm) => {
+    const res = await http.post<ApiResult<any>>("/seller/collections/requests", requestBody(f));
     const d = unwrap(res);
-    return { id: d?.id as string, slug: d?.slug as string | undefined, message: res.data.message };
-  },
-
-  update: async (id: string, patch: Record<string, unknown>) => {
-    const res = await http.patch<ApiResult<any>>(`/seller/collections/${id}`, patch);
-    const d = unwrap(res);
-    return { id: (d?.id as string) ?? id, slug: d?.slug as string | undefined, message: res.data.message };
-  },
-
-  remove: async (id: string) => {
-    const res = await http.delete<ApiResult<any>>(`/seller/collections/${id}`);
-    unwrap(res);
-    return { message: res.data.message };
+    return { id: d?.id as string | undefined, message: res.data.message };
   },
 };
