@@ -24,6 +24,22 @@
         "3000"
       ],
       "port": 3000
+    },
+    {
+      "name": "seller-portal-test",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3100"
+      ],
+      "port": 3100,
+      "env": {
+        "NEXT_PUBLIC_AUTH_BYPASS": "true",
+        "NEXT_DIST_DIR": ".next-preview"
+      }
     }
   ]
 }

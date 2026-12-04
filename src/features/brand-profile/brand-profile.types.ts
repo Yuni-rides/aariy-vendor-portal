@@ -16,7 +16,14 @@ export type PendingReview = {
   submittedAt: string;
   /** Only the fields that changed, with their new values. */
   values: Partial<PublicProfile>;
+  /** Logo / banner waiting for review, as keys or file ids (sent again if the seller saves on top of it). */
+  keys?: { logoKey?: string | null; bannerKey?: string | null; logoFileId?: string; bannerFileId?: string };
+  /** Every field under review, including an image we have no preview for (only its file id). */
+  fields: PublicField[];
 };
+
+/** Admin's last decision on a public change (GET /seller/brands/:id → lastReview). */
+export type LastReview = { status: string; note: string | null; at: string };
 
 /** AOP = association of persons (partnership firm). */
 export type BusinessType = "SOLE_PROPRIETOR" | "AOP" | "COMPANY";
@@ -76,9 +83,15 @@ export type BankAccount = {
   status: BankStatus;
 };
 
-export type BankInput = { bankName: string; accountTitle: string; iban: string };
+/** PUT /seller/profile/bank. IBAN is optional. */
+export type BankInput = { bankName: string; accountTitle: string; accountNumber: string; iban: string };
 
 export type BrandProfile = {
+  /** Brand being edited (PATCH /seller/brands/:id); null when the seller has none yet. */
+  brandId: string | null;
+  /** ACTIVE once approved: public changes then wait for Aariy review. */
+  brandStatus: string | null;
+  lastReview: LastReview | null;
   live: PublicProfile;
   pending: PendingReview | null;
   legal: LegalDetails;
@@ -87,4 +100,9 @@ export type BrandProfile = {
   kyb: KybDocuments;
 };
 
-export type ProfileResult = { success: boolean; message: string };
+export type ProfileResult = {
+  success: boolean;
+  message: string;
+  /** Form field the error belongs to (e.g. a taken Page URL). */
+  field?: "brandName" | "slug" | "story";
+};

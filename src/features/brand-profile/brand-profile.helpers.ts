@@ -1,5 +1,6 @@
 import type { StatusTone } from "@/components/ui/StatusBadge";
 import type { PayoutRequirement } from "@/features/statements/statements.types";
+import type { BrandChangeFields } from "./brand-profile.api";
 import {
   AddressInput,
   BankInput,
@@ -80,13 +81,50 @@ export const diffPublic = (base: PublicProfile, draft: PublicProfile): Partial<P
 
 export type PublicErrors = Partial<Record<"brandName" | "slug" | "story", string>>;
 
+/** Same rules as PATCH /seller/brands/:id. */
+export const NAME_MIN = 2;
+export const NAME_MAX = 120;
+export const SLUG_MAX = 100;
+export const STORY_MAX = 300;
+
 export function validatePublic(p: PublicProfile): PublicErrors {
   const e: PublicErrors = {};
-  if (!p.brandName.trim()) e.brandName = "Brand name is required.";
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.slug)) e.slug = "Use lowercase letters, numbers and single hyphens.";
-  else if (p.slug.length < 3 || p.slug.length > 40) e.slug = "Use 3 to 40 characters.";
-  if (p.story.length > 1000) e.story = "Keep the story under 1000 characters.";
+  const name = p.brandName.trim();
+  if (!name) e.brandName = "Brand name is required.";
+  else if (name.length < NAME_MIN || name.length > NAME_MAX) e.brandName = `Use ${NAME_MIN} to ${NAME_MAX} characters.`;
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.slug)) e.slug = "Use lowercase letters, numbers and single dashes, e.g. maria-b.";
+  else if (p.slug.length > SLUG_MAX) e.slug = `Use at most ${SLUG_MAX} characters.`;
+  if (p.story.length > STORY_MAX) e.story = `Keep the story under ${STORY_MAX} characters.`;
   return e;
+}
+
+/**
+ * Body for PATCH /seller/brands/:id: every field that differs from what is live.
+ * Saving on top of a change under review replaces it, so fields still under review are sent again.
+ * `keys` holds upload keys for images picked on this page (logoUrl/bannerUrl are only previews).
+ */
+export function brandBody(
+  p: BrandProfile,
+  draft: PublicProfile,
+  keys: { logoKey?: string; bannerKey?: string },
+): BrandChangeFields {
+  const changed = diffPublic(p.live, draft);
+  const body: BrandChangeFields = {};
+  if ("brandName" in changed) body.name = draft.brandName.trim();
+  if ("slug" in changed) body.slug = draft.slug;
+  if ("story" in changed) body.story = draft.story.trim() || null;
+  if ("logoUrl" in changed) body.logoKey = draft.logoUrl ? keys.logoKey ?? p.pending?.keys?.logoKey ?? undefined : null;
+  if ("bannerUrl" in changed)
+    body.bannerKey = draft.bannerUrl ? keys.bannerKey ?? p.pending?.keys?.bannerKey ?? undefined : null;
+  // An image whose key we do not know cannot be sent; leave it as it is.
+  if (body.logoKey === undefined) delete body.logoKey;
+  if (body.bannerKey === undefined) delete body.bannerKey;
+  // Saving replaces the change under review: send again an image under review the seller did not touch.
+  const touched = diffPublic(withPending(p), draft);
+  const k = p.pending?.keys;
+  if (!("logoUrl" in touched) && !("logoKey" in body) && k?.logoFileId) body.logoFileId = k.logoFileId;
+  if (!("bannerUrl" in touched) && !("bannerKey" in body) && k?.bannerFileId) body.bannerFileId = k.bannerFileId;
+  return body;
 }
 
 /** Pakistani NTN: 7 digits and a check digit, e.g. 1234567-8. */
@@ -104,18 +142,25 @@ export const isValidIban = (v: string) => /^PK\d{2}[A-Z]{4}\d{16}$/.test(normali
 
 export const maskedIban = (last4: string) => `PK•• •••• •••• ${last4}`;
 
-/** STRN: 13 digits, often written with dashes, e.g. 17-00-1234-567-89. */
-export const normaliseStrn = (v: string) => v.replace(/[\s-]/g, "");
-export const isValidStrn = (v: string) => /^\d{13}$/.test(normaliseStrn(v));
-export const maskStrn = (v: string) => `•••••••••${normaliseStrn(v).slice(-4)}`;
+/** STRN: 10 to 17 digits or dashes (PUT /seller/profile/tax), e.g. 17-00-1234-567-89. */
+export const normaliseStrn = (v: string) => v.replace(/\s/g, "");
+export const isValidStrn = (v: string) => /^[0-9-]{10,17}$/.test(normaliseStrn(v)) && /\d{4}/.test(v.replace(/-/g, ""));
+export const maskStrn = (v: string) => `•••••••••${normaliseStrn(v).replace(/-/g, "").slice(-4)}`;
 
 export type BankErrors = Partial<Record<keyof BankInput, string>>;
 
+/** Account number: 8 to 24 digits (spaces and dashes are dropped). */
+export const normaliseAccountNumber = (v: string) => v.replace(/[\s-]/g, "");
+
+/** Same rules as PUT /seller/profile/bank. */
 export function validateBank(b: BankInput): BankErrors {
   const e: BankErrors = {};
-  if (!b.bankName) e.bankName = "Pick your bank.";
+  if (!b.bankName.trim()) e.bankName = "Pick your bank.";
+  else if (b.bankName.length > 120) e.bankName = "Use at most 120 characters.";
   if (!b.accountTitle.trim()) e.accountTitle = "Account title is required.";
-  if (!isValidIban(b.iban)) e.iban = "Enter a valid IBAN, e.g. PK36 MEZN 0001 2345 6789 0123.";
+  else if (b.accountTitle.trim().length > 160) e.accountTitle = "Use at most 160 characters.";
+  if (!/^\d{8,24}$/.test(normaliseAccountNumber(b.accountNumber))) e.accountNumber = "Enter 8 to 24 digits.";
+  if (b.iban.trim() && !isValidIban(b.iban)) e.iban = "Enter a valid IBAN, e.g. PK36 MEZN 0001 2345 6789 0123.";
   return e;
 }
 

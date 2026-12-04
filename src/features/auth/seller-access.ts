@@ -43,6 +43,19 @@ export const sellerRoleOf = (u: AuthUser | null): SellerRole => u?.sellerRole ??
 export const accountStatusOf = (u: AuthUser | null): SellerAccountStatus => u?.accountStatus ?? "APPROVED";
 export const permissionsOf = (u: AuthUser | null): string[] => u?.seller?.permissions ?? [];
 
+/**
+ * Whether the user holds a team permission (e.g. PROFILE_EDIT, BANK_AND_TAX).
+ * The owner holds all of them; sessions without seller.permissions fall back to the role's screens.
+ */
+export function hasSellerPermission(u: AuthUser | null, code: string, fallbackPath = "/brand-profile"): boolean {
+  const role = sellerRoleOf(u);
+  if (role === "OWNER") return true;
+  const perms = permissionsOf(u);
+  if (perms.length) return perms.includes(code);
+  const access = ROLE_ACCESS[role];
+  return access === "ALL" || (access ?? []).includes(fallbackPath);
+}
+
 /** Account screens every role can open. */
 const EVERY_ROLE = ["/change-password"];
 

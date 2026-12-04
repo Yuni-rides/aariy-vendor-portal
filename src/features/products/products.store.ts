@@ -19,9 +19,6 @@ import {
   StockResult,
 } from "./products.types";
 
-type StockUpdate = { variantId: string; stock: number };
-type LeadTimeUpdate = { productId: string; days: number };
-
 type ProductsStore = {
   loading: boolean;
   saving: boolean;
@@ -53,7 +50,6 @@ type ProductsStore = {
   fetchFormOptions: () => Promise<void>;
   loadCategoryFields: (categoryId: string) => Promise<void>;
   saveProduct: (id: string | null, payload: SaveProductPayload, mode: SaveMode) => Promise<ProductResult>;
-  updateStock: (stock: StockUpdate[], leadTimes: LeadTimeUpdate[]) => Promise<ProductResult>;
   createSizeChart: (chart: Omit<SizeChart, "id">) => Promise<SizeChartResult>;
 };
 
@@ -349,37 +345,6 @@ export const useProductsStore = create<ProductsStore>((set, get) => ({
     } catch (e: any) {
       set({ saving: false });
       return { success: false, message: e?.response?.data?.message ?? "Could not save product" };
-    }
-  },
-
-  updateStock: async (stock, leadTimes) => {
-    if (stock.some((s) => !Number.isInteger(s.stock) || s.stock < 0)) {
-      return { success: false, message: "Stock cannot go below zero." };
-    }
-    if (leadTimes.some((l) => !Number.isInteger(l.days) || l.days < 0)) {
-      return { success: false, message: "Lead time must be 0 days or more." };
-    }
-    set({ saving: true });
-    try {
-      // TODO(api): await stockApi.update({ stock, leadTimes });
-      const stockById = new Map(stock.map((s) => [s.variantId, s.stock]));
-      const leadById = new Map(leadTimes.map((l) => [l.productId, l.days]));
-      set({
-        products: get().products.map((p) => ({
-          ...p,
-          // The stock screen edits the longest dispatch time; "from" never goes above it.
-          dispatchMaxDays: leadById.get(p.id) ?? p.dispatchMaxDays,
-          dispatchMinDays: Math.min(p.dispatchMinDays, leadById.get(p.id) ?? p.dispatchMaxDays),
-          variants: p.variants.map((v) =>
-            stockById.has(v.id) ? { ...v, stock: stockById.get(v.id)! } : v,
-          ),
-        })),
-        saving: false,
-      });
-      return { success: true, message: "Stock updated." };
-    } catch (e: any) {
-      set({ saving: false });
-      return { success: false, message: e?.response?.data?.message ?? "Could not update stock" };
     }
   },
 

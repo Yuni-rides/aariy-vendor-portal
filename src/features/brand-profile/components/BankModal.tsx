@@ -18,7 +18,7 @@ export function BankModal({ open, onClose }: { open: boolean; onClose: () => voi
 
 function BankForm({ onClose }: { onClose: () => void }) {
   const { saving, changeBank } = useBrandProfileStore();
-  const [form, setForm] = useState<BankInput>({ bankName: "", accountTitle: "", iban: "" });
+  const [form, setForm] = useState<BankInput>({ bankName: "", accountTitle: "", accountNumber: "", iban: "" });
   const [errors, setErrors] = useState<BankErrors>({});
   const patch = (p: Partial<BankInput>) => setForm((f) => ({ ...f, ...p }));
 
@@ -46,7 +46,18 @@ function BankForm({ onClose }: { onClose: () => void }) {
       <Field label="Account title" htmlFor="bt" error={errors.accountTitle}>
         <input id="bt" className={fieldClass} value={form.accountTitle} onChange={(e) => patch({ accountTitle: e.target.value })} />
       </Field>
-      <Field label="IBAN" htmlFor="bi" error={errors.iban}>
+      <Field label="Account number" htmlFor="ba" error={errors.accountNumber}>
+        <input
+          id="ba"
+          inputMode="numeric"
+          autoComplete="off"
+          className={fieldClass}
+          placeholder="12345678906789"
+          value={form.accountNumber}
+          onChange={(e) => patch({ accountNumber: e.target.value })}
+        />
+      </Field>
+      <Field label="IBAN (optional)" htmlFor="bi" error={errors.iban}>
         <input
           id="bi"
           autoComplete="off"
@@ -57,13 +68,12 @@ function BankForm({ onClose }: { onClose: () => void }) {
         />
       </Field>
       <Muted>
-        The account title should match your legal name. Changes are re-verified before payouts, so the next payout
-        waits until Aariy confirms the account.
+        The account title should match your legal name. Payouts stay locked until Aariy verifies the new account.
       </Muted>
       <div className="mt-2 flex flex-col-reverse justify-end gap-3 sm:flex-row">
         <Btn onClick={onClose}>Cancel</Btn>
         <Btn primary type="submit" disabled={saving}>
-          Save account
+          {saving ? "Saving..." : "Save account"}
         </Btn>
       </div>
     </form>

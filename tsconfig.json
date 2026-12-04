@@ -38,7 +38,8 @@
     "next-env.d.ts",
     "src/**/*",
     "middleware.ts",
-    ".next/types/**/*.ts"
+    ".next/types/**/*.ts",
+    ".next-preview/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

@@ -1,7 +1,10 @@
 import { BrandProfile } from "./brand-profile.types";
 
-// TODO(api): replace with GET /seller/profile
+/** Test mode data (NEXT_PUBLIC_AUTH_BYPASS). */
 export const BRAND_PROFILE_MOCK: BrandProfile = {
+  brandId: "brand-test",
+  brandStatus: "ACTIVE",
+  lastReview: { status: "REJECTED", note: "Logo is blurry. Upload a sharper one.", at: "2026-11-02T10:00:00Z" },
   live: {
     brandName: "Maria B",
     slug: "maria-b",
@@ -11,6 +14,7 @@ export const BRAND_PROFILE_MOCK: BrandProfile = {
   },
   pending: {
     submittedAt: "2026-11-12T10:00:00Z",
+    fields: ["story"],
     values: {
       story:
         "Maria B brings Pakistani craftsmanship to everyday wear, with embroidered lawn, chiffon and festive pieces made in Lahore since 1999.",
@@ -73,6 +77,7 @@ export const BRAND_PROFILE_MOCK: BrandProfile = {
     bankName: "Meezan Bank",
     accountTitle: "MB Fashions (Pvt) Ltd",
     ibanLast4: "1234",
+    accountNumberMasked: "••••3933",
     status: "NOT_VERIFIED",
   },
 };

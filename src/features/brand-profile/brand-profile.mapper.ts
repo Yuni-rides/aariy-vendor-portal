@@ -2,13 +2,24 @@ import type { DocKey } from "@/features/onboarding/onboarding.types";
 import type { DocumentType, SellerProfileResponse } from "@/features/seller-profile/seller-profile.types";
 import { DOCUMENT_LABELS, fileNameFromKey } from "@/features/seller-profile/seller-profile.helpers";
 import { fileUrl } from "@/shared/lib/file-url";
-import type { BankStatus, BrandProfile, BusinessType, KybDoc, KybDocStatus, OtherKybDoc } from "./brand-profile.types";
+import type { ApiBrand, BrandChangeFields } from "./brand-profile.api";
+import type {
+  BankStatus,
+  BrandProfile,
+  BusinessType,
+  KybDoc,
+  KybDocStatus,
+  OtherKybDoc,
+  PendingReview,
+  PublicField,
+  PublicProfile,
+} from "./brand-profile.types";
 
 /**
  * Builds the Brand profile page from GET /seller/onboarding (the same data the onboarding form uses).
- * The API has no "pending review" values or extra pickup addresses yet, so:
- *   - pending is always null;
- *   - the business address and dispatch city are the one pickup address.
+ * The public brand page (live values, change under review, last review) is then filled in from
+ * GET /seller/brands/:id with withBrand(). There is no pickup address API yet, so the business
+ * address and dispatch city are the one pickup address.
  */
 
 /** API document type -> slot on the Brand profile page. Other types are listed under "Other documents". */
@@ -72,6 +83,9 @@ export function brandProfileFromOnboarding(res: SellerProfileResponse): BrandPro
   });
 
   return {
+    brandId: brand?.id ?? null,
+    brandStatus: null,
+    lastReview: null,
     live: {
       brandName: brand?.name ?? b.tradingName ?? "",
       slug: brand?.slug ?? "",
@@ -115,5 +129,70 @@ export function brandProfileFromOnboarding(res: SellerProfileResponse): BrandPro
         }
       : null,
     kyb: { documents, others },
+  };
+}
+
+/** A value that may be a full URL or an upload key -> URL to show. */
+const imageUrl = (v?: string | null): string | null => {
+  if (!v) return null;
+  return /^(https?:|blob:|data:)/.test(v) ? v : fileUrl(v) ?? null;
+};
+const isKey = (v?: string | null) => !!v && !/^(https?:|blob:|data:)/.test(v);
+
+/** pendingChange.changes (API field names) -> fields of the page, plus the image keys. */
+function pendingFrom(change: NonNullable<ApiBrand["pendingChange"]>, files: Record<string, string>): PendingReview | null {
+  const c: BrandChangeFields = change.changes ?? {};
+  const values: Partial<PublicProfile> = {};
+  const keys: NonNullable<PendingReview["keys"]> = {};
+  const extra: PublicField[] = [];
+  if ("name" in c && c.name != null) values.brandName = c.name;
+  if ("slug" in c && c.slug != null) values.slug = c.slug;
+  if ("story" in c) values.story = c.story ?? "";
+  if ("logoKey" in c) {
+    values.logoUrl = imageUrl(c.logoKey);
+    keys.logoKey = c.logoKey ?? null;
+  } else if ("logo" in c) {
+    values.logoUrl = imageUrl(c.logo);
+    if (c.logo == null || isKey(c.logo)) keys.logoKey = c.logo ?? null;
+  }
+  if ("bannerKey" in c) {
+    values.bannerUrl = imageUrl(c.bannerKey);
+    keys.bannerKey = c.bannerKey ?? null;
+  } else if ("banner" in c) {
+    values.bannerUrl = imageUrl(c.banner);
+    if (c.banner == null || isKey(c.banner)) keys.bannerKey = c.banner ?? null;
+  }
+  // File ids: show the picture if it was uploaded in this visit, otherwise just list the field.
+  if (!("logoKey" in c) && !("logo" in c) && c.logoFileId) {
+    keys.logoFileId = c.logoFileId;
+    if (files[c.logoFileId]) values.logoUrl = imageUrl(files[c.logoFileId]);
+    else extra.push("logoUrl");
+  }
+  if (!("bannerKey" in c) && !("banner" in c) && c.bannerFileId) {
+    keys.bannerFileId = c.bannerFileId;
+    if (files[c.bannerFileId]) values.bannerUrl = imageUrl(files[c.bannerFileId]);
+    else extra.push("bannerUrl");
+  }
+  const fields = [...(Object.keys(values) as PublicField[]), ...extra];
+  if (!fields.length) return null;
+  return { submittedAt: change.submittedAt, values, keys, fields };
+}
+
+/** Puts GET /seller/brands/:id (or the brand in a PATCH answer) on the page. */
+export function withBrand(profile: BrandProfile, b: ApiBrand, files: Record<string, string> = {}): BrandProfile {
+  return {
+    ...profile,
+    brandId: b.id,
+    brandStatus: b.status ?? null,
+    // The list and PATCH answers may leave lastReview out: keep the one we have.
+    lastReview: b.lastReview !== undefined ? b.lastReview : profile.lastReview,
+    live: {
+      brandName: b.name ?? "",
+      slug: b.slug ?? "",
+      story: b.story ?? "",
+      logoUrl: imageUrl(b.logo ?? b.logoKey),
+      bannerUrl: imageUrl(b.banner ?? b.bannerKey),
+    },
+    pending: b.pendingChange ? pendingFrom(b.pendingChange, files) : null,
   };
 }

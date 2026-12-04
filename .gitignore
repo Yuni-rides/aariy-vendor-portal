@@ -1,6 +1,7 @@
 # Next.js
 .next
 .next/*
+.next-preview
 
 # compiled output
 /dist

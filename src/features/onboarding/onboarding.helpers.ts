@@ -1,5 +1,5 @@
 import { isValidEmailAddress, isValidPkMobile } from "@/features/auth/auth.helpers";
-import { isValidNtn, isValidStrn, validateBank } from "@/features/brand-profile/brand-profile.helpers";
+import { isValidNtn, isValidStrn, isValidIban } from "@/features/brand-profile/brand-profile.helpers";
 import { DocKey, OnboardingDraft, StepErrors, StepKey } from "./onboarding.types";
 
 export const STEPS: { key: StepKey; title: string; hint: string }[] = [
@@ -114,10 +114,12 @@ export function validateStep(step: StepKey, d: OnboardingDraft): StepErrors {
     }
     case "tax":
       if (!isValidNtn(d.tax.ntn)) e.ntn = "Enter a valid NTN, e.g. 1234567-8.";
-      if (d.tax.strn.trim() && !isValidStrn(d.tax.strn)) e.strn = "Enter a valid 13-digit STRN, or leave it empty.";
+      if (d.tax.strn.trim() && !isValidStrn(d.tax.strn)) e.strn = "Enter a valid STRN (10 to 17 digits), or leave it empty.";
       break;
     case "payout":
-      Object.assign(e, validateBank(d.payout));
+      if (!d.payout.bankName) e.bankName = "Pick your bank.";
+      if (!d.payout.accountTitle.trim()) e.accountTitle = "Account title is required.";
+      if (!isValidIban(d.payout.iban)) e.iban = "Enter a valid IBAN, e.g. PK36 MEZN 0001 2345 6789 0123.";
       break;
     case "documents":
       docsRequired(d).forEach((k) => {
