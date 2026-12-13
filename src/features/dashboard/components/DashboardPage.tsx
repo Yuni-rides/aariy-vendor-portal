@@ -7,14 +7,14 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { toast } from "@/hooks/useToast";
 import { formatPKR } from "@/lib/format";
 import { useOrdersStore } from "@/features/orders/orders.store";
-import { Parcel } from "@/features/orders/orders.types";
+import type { OrderRow } from "@/features/orders/orders.types";
 import {
+  formatMoney,
   formatShortDate,
-  itemsSummary,
-  parcelStatusLabelMap,
-  parcelStatusToneMap,
+  orderStatusLabelMap,
+  orderStatusToneMap,
+  todayIso,
 } from "@/features/orders/orders.helpers";
-import { downloadParcelLabel } from "@/features/orders/orders.label";
 import { useProductsStore } from "@/features/products/products.store";
 import { useBrandProfileStore } from "@/features/brand-profile/brand-profile.store";
 import { alertText, lowStockAlerts } from "@/features/stock/stock.helpers";
@@ -44,76 +44,43 @@ const accountBadge = {
 
 export default function DashboardPage() {
   const { data, loading, error, fetchDashboard } = useDashboardStore();
-  const { parcels, loading: ordersLoading, saving, fetchParcels, acceptParcel } = useOrdersStore();
-  const brandProfile = useBrandProfileStore((s) => s.profile);
-  const pickupAddresses = brandProfile?.addresses ?? [];
+  const { inbox, inboxLoading: ordersLoading, counts, saving, fetchInbox, accept } = useOrdersStore();
   const fetchProfile = useBrandProfileStore((s) => s.fetchProfile);
   const { products, loading: productsLoading, fetchProducts } = useProductsStore();
   const { statements, loaded: statementsLoaded, fetchStatements } = useStatementsStore();
 
   useEffect(() => {
     fetchDashboard();
-    fetchParcels();
+    fetchInbox(INBOX_LIMIT);
     fetchProducts();
     fetchStatements();
     fetchProfile();
-  }, [fetchDashboard, fetchParcels, fetchProducts, fetchStatements, fetchProfile]);
+  }, [fetchDashboard, fetchInbox, fetchProducts, fetchStatements, fetchProfile]);
 
   const upcoming = nextUnpaid(statements);
 
-  const newCount = parcels.filter((p) => p.status === "NEW").length;
-  const toDispatch = parcels.filter((p) => p.status === "ACCEPTED" || p.status === "READY_FOR_PICKUP").length;
+  const newCount = counts.NEW ?? 0;
+  const toDispatch = counts.TO_PACK ?? 0;
   const alerts = useMemo(() => lowStockAlerts(products), [products]);
 
-  const inbox = useMemo(
-    () =>
-      parcels
-        .filter((p) => p.status !== "DELIVERED" && p.status !== "CANCELLED")
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.dispatchBy.localeCompare(b.dispatchBy))
-        .slice(0, INBOX_LIMIT),
-    [parcels],
-  );
-
-  const defaultAddress = pickupAddresses.find((a) => a.isDefault) ?? pickupAddresses[0];
-
-  const handleAccept = async (p: Parcel) => {
-    // Quick accept keeps the promised dispatch date; it can be set earlier on the order page.
-    const res = await acceptParcel(p.id, defaultAddress?.id ?? "", p.dispatchBy);
+  const handleAccept = async (o: OrderRow) => {
+    // Quick accept keeps the promised dispatch date (or today if that has passed); it can be changed on the order page.
+    const today = todayIso();
+    const res = await accept(o.subOrderNumber, o.dueDispatch && o.dueDispatch >= today ? o.dueDispatch : today);
     toast({ title: res.message, variant: res.success ? "default" : "destructive" });
+    if (res.success) fetchInbox(INBOX_LIMIT);
   };
 
-  const handleLabel = async (p: Parcel) => {
-    try {
-      await downloadParcelLabel(p, pickupAddresses.find((a) => a.id === p.pickupAddressId));
-    } catch {
-      toast({ title: "Could not create the label", variant: "destructive" });
-    }
-  };
-
-  const rowAction = (p: Parcel) => {
-    switch (p.status) {
-      case "NEW":
-        return (
-          <Btn primary disabled={saving} onClick={() => handleAccept(p)}>
-            Accept
-          </Btn>
-        );
-      case "READY_FOR_PICKUP":
-        return <Btn onClick={() => handleLabel(p)}>Print label</Btn>;
-      case "PICKED_UP":
-        return (
-          <Link href={`/orders?parcel=${p.parcelNumber}`} className={btnClass()}>
-            Track
-          </Link>
-        );
-      default:
-        return (
-          <Link href={`/orders?parcel=${p.parcelNumber}`} className={btnClass()}>
-            Open
-          </Link>
-        );
-    }
-  };
+  const rowAction = (o: OrderRow) =>
+    o.status === "PENDING_ACCEPTANCE" ? (
+      <Btn primary disabled={saving} onClick={() => handleAccept(o)}>
+        Accept
+      </Btn>
+    ) : (
+      <Link href={`/orders?parcel=${o.subOrderNumber}`} className={btnClass()}>
+        Open
+      </Link>
+    );
 
   const stats = [
     { label: "New orders", value: newCount, busy: ordersLoading },
@@ -148,12 +115,12 @@ export default function DashboardPage() {
         <Panel className="lg:col-span-2">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <PanelTitle className="mb-0">Order inbox</PanelTitle>
-            <Muted>Confirmed by Aariy CSR before they appear here</Muted>
+            <Muted>Orders appear once the buyer has paid or confirmed cash on delivery</Muted>
           </div>
           <DataTable>
             <thead>
               <tr>
-                <Th>Parcel</Th>
+                <Th>Order</Th>
                 <Th>Items</Th>
                 <Th>Dispatch by</Th>
                 <Th>Amount (COD)</Th>
@@ -162,20 +129,24 @@ export default function DashboardPage() {
               </tr>
             </thead>
             <tbody>
-              {inbox.map((p) => (
-                <tr key={p.id}>
+              {inbox.map((o) => (
+                <tr key={o.subOrderNumber}>
                   <Td className="whitespace-nowrap">
-                    <Link href={`/orders?parcel=${p.parcelNumber}`} className="hover:text-primary">
-                      {p.parcelNumber}
+                    <Link href={`/orders?parcel=${o.subOrderNumber}`} className="hover:text-primary">
+                      {o.subOrderNumber}
                     </Link>
                   </Td>
-                  <Td>{itemsSummary(p)}</Td>
-                  <Td className="whitespace-nowrap">{formatShortDate(p.dispatchBy)}</Td>
-                  <Td className="whitespace-nowrap">{formatPKR(p.codAmount)}</Td>
-                  <Td>
-                    <StatusBadge tone={parcelStatusToneMap[p.status]}>{parcelStatusLabelMap[p.status]}</StatusBadge>
+                  <Td className="whitespace-nowrap">
+                    {o.items} {o.items === 1 ? "piece" : "pieces"}
                   </Td>
-                  <Td className="text-right">{rowAction(p)}</Td>
+                  <Td className="whitespace-nowrap">{o.dueDispatch ? formatShortDate(o.dueDispatch) : "—"}</Td>
+                  <Td className="whitespace-nowrap">{formatMoney(o.amountMinor, o.currency)}</Td>
+                  <Td>
+                    <StatusBadge tone={orderStatusToneMap[o.status] ?? "neutral"}>
+                      {orderStatusLabelMap[o.status] ?? o.status}
+                    </StatusBadge>
+                  </Td>
+                  <Td className="text-right">{rowAction(o)}</Td>
                 </tr>
               ))}
             </tbody>

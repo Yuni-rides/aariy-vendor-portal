@@ -1,12 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Pagination } from "@/components/ui/Pagination";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { toast } from "@/hooks/useToast";
-import { formatPKR } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import {
   Btn,
   ChipTabs,
@@ -23,72 +22,80 @@ import {
   Th,
   fieldClass,
 } from "@/shared/ui/seller";
-import { useBrandProfileStore } from "@/features/brand-profile/brand-profile.store";
-import { useOrdersStore } from "../orders.store";
-import { OrderResult, OrderTab, Parcel } from "../orders.types";
+import { PAGE_SIZE, useOrdersStore } from "../orders.store";
+import type { OrderDetail, OrderResult, OrderTab } from "../orders.types";
 import {
   ORDER_TABS,
-  DispatchErrors,
-  commissionAmount,
-  effectiveDispatchDate,
+  REJECT_MAX,
+  REJECT_MIN,
+  commissionOf,
+  courierFor,
+  courierLabel,
   formatDateTime,
-  toLocalInput,
-  validateDispatch,
-  validateDispatchDate,
   formatLongDate,
+  formatMoney,
   formatShortDate,
-  matchesTab,
-  parcelStatusLabelMap,
-  parcelStatusToneMap,
+  orderStatusLabelMap,
+  orderStatusToneMap,
   tabForStatus,
+  todayIso,
+  trackingError,
 } from "../orders.helpers";
-import { downloadParcelLabel } from "../orders.label";
 
 export default function OrdersPage() {
   const router = useRouter();
-  const { parcels, loading, error, fetchParcels } = useOrdersStore();
+  const { rows, meta, loading, error, counts, fetchList, fetchCounts, fetchDetail } = useOrdersStore();
 
   // Deep link from the dashboard: /orders?parcel=ARY-1042-A
-  const linked = useSearchParams().get("parcel");
+  const params = useSearchParams();
+  const linked = params.get("parcel") ?? params.get("order");
 
   const [tab, setTab] = useState<OrderTab>("NEW");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [selectedN, setSelectedN] = useState<string | null>(linked);
+
+  const load = useCallback(() => fetchList(tab, page), [fetchList, tab, page]);
 
   useEffect(() => {
-    fetchParcels();
-  }, [fetchParcels]);
+    load();
+  }, [load]);
 
-  // Open the linked parcel once data is in.
   useEffect(() => {
-    if (!linked || !parcels.length) return;
-    const p = parcels.find((x) => x.parcelNumber === linked);
-    if (p) {
-      setTab(tabForStatus(p.status));
-      setSelectedId(p.id);
-    }
-  }, [linked, parcels]);
+    fetchCounts();
+  }, [fetchCounts]);
 
-  const counts = useMemo(() => {
-    const c = {} as Record<OrderTab, number>;
-    ORDER_TABS.forEach((t) => (c[t.value] = parcels.filter((p) => matchesTab(p, t.value)).length));
-    return c;
-  }, [parcels]);
+  // Open the linked order in its tab.
+  useEffect(() => {
+    if (!linked) return;
+    fetchDetail(linked).then((d) => {
+      if (!d) return;
+      setTab(tabForStatus(d.status));
+      setPage(1);
+      setSelectedN(d.subOrderNumber);
+    });
+  }, [linked, fetchDetail]);
 
-  const list = useMemo(
-    () =>
-      parcels
-        .filter((p) => matchesTab(p, tab))
-        .sort((a, b) => effectiveDispatchDate(a).localeCompare(effectiveDispatchDate(b))),
-    [parcels, tab],
-  );
-
-  // Keep a valid selection: the chosen parcel if it's in this tab, else the first one.
-  const selected = list.find((p) => p.id === selectedId) ?? list[0] ?? null;
+  // The chosen order, else the first card of this tab.
+  const selected = selectedN ?? rows[0]?.subOrderNumber ?? null;
 
   const changeTab = (t: OrderTab) => {
     setTab(t);
-    setSelectedId(null);
+    setPage(1);
+    setSelectedN(null);
     if (linked) router.replace("/orders");
+  };
+
+  /** After an action: reload, then follow the order to its new tab. */
+  const afterAction = async (n: string) => {
+    fetchCounts();
+    const d = await fetchDetail(n);
+    const next = d ? tabForStatus(d.status) : tab;
+    if (next === tab) load();
+    else {
+      setTab(next);
+      setPage(1);
+    }
+    setSelectedN(n);
   };
 
   return (
@@ -101,37 +108,50 @@ export default function OrdersPage() {
         options={ORDER_TABS.map((t) => ({
           value: t.value,
           label: t.label,
-          count: t.showCount ? counts[t.value] : undefined,
+          count: t.showCount ? (counts[t.value as "NEW" | "TO_PACK"] ?? undefined) : undefined,
         }))}
       />
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && (
+        <p className="text-sm text-destructive">
+          {error}{" "}
+          <button type="button" className="cursor-pointer underline" onClick={load}>
+            Try again
+          </button>
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel className="flex flex-col gap-3 self-start">
           <PanelTitle className="mb-0">{ORDER_TABS.find((t) => t.value === tab)?.label}</PanelTitle>
-          {loading && <EmptyState>Loading...</EmptyState>}
-          {!loading && list.length === 0 && <EmptyState>No parcels here</EmptyState>}
-          {list.map((p) => (
-            <ListItem key={p.id} active={selected?.id === p.id} onClick={() => setSelectedId(p.id)}>
+          {loading && rows.length === 0 && <EmptyState>Loading...</EmptyState>}
+          {!loading && !error && rows.length === 0 && <EmptyState>No orders here</EmptyState>}
+          {rows.map((r) => (
+            <ListItem key={r.subOrderNumber} active={selected === r.subOrderNumber} onClick={() => setSelectedN(r.subOrderNumber)}>
               <div className="flex items-center justify-between gap-3">
-                <span>{p.parcelNumber}</span>
-                <StatusBadge tone={parcelStatusToneMap[p.status]}>
-                  {parcelStatusLabelMap[p.status]}
+                <span className="whitespace-nowrap">{r.subOrderNumber}</span>
+                <StatusBadge tone={orderStatusToneMap[r.status] ?? "neutral"}>
+                  {orderStatusLabelMap[r.status] ?? r.status}
                 </StatusBadge>
               </div>
               <div className="text-[13px] font-normal text-muted-foreground">
-                {formatPKR(p.codAmount)} · dispatch by {formatShortDate(effectiveDispatchDate(p))}
+                {formatMoney(r.amountMinor, r.currency)}
+                {r.dueDispatch && <> · dispatch by {formatShortDate(r.dueDispatch)}</>}
               </div>
             </ListItem>
           ))}
+          <Pagination page={meta.page} total={meta.total} limit={meta.limit || PAGE_SIZE} onPageChange={setPage} />
         </Panel>
 
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
-          {selected ? <ParcelDetail key={selected.id} parcel={selected} /> : !loading && (
-            <Panel>
-              <EmptyState>Select a parcel to see its details</EmptyState>
-            </Panel>
+          {selected ? (
+            <OrderPanel key={selected} n={selected} onChanged={afterAction} />
+          ) : (
+            !loading && (
+              <Panel>
+                <EmptyState>Select an order to see its details</EmptyState>
+              </Panel>
+            )
           )}
         </div>
       </div>
@@ -141,32 +161,53 @@ export default function OrdersPage() {
 
 /* ---------------- Detail ---------------- */
 
-function ParcelDetail({ parcel }: { parcel: Parcel }) {
-  const { saving, acceptParcel, rejectParcel, markReady } = useOrdersStore();
-  const brandProfile = useBrandProfileStore((s) => s.profile);
-  const pickupAddresses = brandProfile?.addresses ?? [];
-  const fetchProfile = useBrandProfileStore((s) => s.fetchProfile);
+function OrderPanel({ n, onChanged }: { n: string; onChanged: (n: string) => void }) {
+  const { details, detailLoading, detailError, fetchDetail } = useOrdersStore();
+  const order = details[n];
+
   useEffect(() => {
-    fetchProfile();
-  }, [fetchProfile]);
-  const defaultAddress = pickupAddresses.find((a) => a.isDefault) ?? pickupAddresses[0];
-  const [chosenId, setAddressId] = useState<string | null>(parcel.pickupAddressId);
-  // Fall back to the default address until the seller picks one (addresses may load after mount).
-  const addressId = chosenId ?? defaultAddress?.id ?? "";
-  const [confirmReject, setConfirmReject] = useState(false);
-  const [dispatchDate, setDispatchDate] = useState(parcel.plannedDispatchDate ?? parcel.dispatchBy);
-  const dateError = parcel.status === "NEW" ? validateDispatchDate(parcel, dispatchDate) : null;
-  const address = pickupAddresses.find((a) => a.id === (parcel.pickupAddressId ?? addressId));
+    fetchDetail(n);
+  }, [n, fetchDetail]);
 
-  const notify = (res: OrderResult) =>
+  if (!order) {
+    return (
+      <Panel>
+        {detailError && !detailLoading ? (
+          <p className="m-0 text-sm text-destructive">
+            {detailError}{" "}
+            <button type="button" className="cursor-pointer underline" onClick={() => fetchDetail(n)}>
+              Try again
+            </button>
+          </p>
+        ) : (
+          <EmptyState>Loading...</EmptyState>
+        )}
+      </Panel>
+    );
+  }
+  return <OrderDetailView order={order} onChanged={onChanged} />;
+}
+
+function OrderDetailView({ order, onChanged }: { order: OrderDetail; onChanged: (n: string) => void }) {
+  const { saving, accept, reject } = useOrdersStore();
+  const isNew = order.status === "PENDING_ACCEPTANCE";
+  const confirmedAt = order.events[0]?.at;
+  const commission = commissionOf(order);
+  const ship = order.shipTo;
+  const place = [ship.city, ship.region, ship.country].filter(Boolean).join(", ");
+
+  const today = todayIso();
+  const [dispatchDate, setDispatchDate] = useState(order.dueDispatch && order.dueDispatch >= today ? order.dueDispatch : today);
+  const dateError = !dispatchDate ? "Pick a dispatch date." : dispatchDate < today ? "Dispatch date cannot be in the past" : undefined;
+
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [reason, setReason] = useState("Out of stock");
+  const reasonError =
+    reason.trim().length < REJECT_MIN ? `At least ${REJECT_MIN} characters.` : reason.trim().length > REJECT_MAX ? `At most ${REJECT_MAX} characters.` : undefined;
+
+  const done = (res: OrderResult) => {
     toast({ title: res.message, variant: res.success ? "default" : "destructive" });
-
-  const handleLabel = async () => {
-    try {
-      await downloadParcelLabel(parcel, address);
-    } catch {
-      toast({ title: "Could not create the label", variant: "destructive" });
-    }
+    if (res.success) onChanged(order.subOrderNumber);
   };
 
   return (
@@ -174,14 +215,14 @@ function ParcelDetail({ parcel }: { parcel: Parcel }) {
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <PanelTitle className="mb-0">{parcel.parcelNumber} · your parcel</PanelTitle>
+            <PanelTitle className="mb-0">{order.subOrderNumber}</PanelTitle>
             <Muted>
-              Buyer: {parcel.buyerFirstName}, {parcel.buyerCity} · Order confirmed by Aariy on{" "}
-              {formatShortDate(parcel.confirmedAt)}
+              {isNew ? <>Buyer: {ship.city ?? place}</> : ship.name ? <>Buyer: {ship.name}</> : <>Buyer: {place}</>}
+              {confirmedAt && <> · Order confirmed on {formatLongDate(confirmedAt)}</>}
             </Muted>
           </div>
-          <StatusBadge tone={parcelStatusToneMap[parcel.status]}>
-            {parcelStatusLabelMap[parcel.status]}
+          <StatusBadge tone={orderStatusToneMap[order.status] ?? "neutral"}>
+            {orderStatusLabelMap[order.status] ?? order.status}
           </StatusBadge>
         </div>
       </Panel>
@@ -193,209 +234,222 @@ function ParcelDetail({ parcel }: { parcel: Parcel }) {
             <tr>
               <Th>Item</Th>
               <Th>Size</Th>
+              <Th>Color</Th>
               <Th>SKU</Th>
               <Th>Qty</Th>
               <Th>Price</Th>
             </tr>
           </thead>
           <tbody>
-            {parcel.items.map((i) => (
-              <tr key={i.id}>
-                <Td>{i.name}</Td>
-                <Td>{i.size}</Td>
-                <Td>{i.sku}</Td>
-                <Td>{i.qty}</Td>
-                <Td className="whitespace-nowrap">{formatPKR(i.price)}</Td>
+            {order.lines.map((l, i) => (
+              <tr key={`${l.sku}-${i}`}>
+                <Td>{l.name}</Td>
+                <Td>{l.size ?? "—"}</Td>
+                <Td>{l.color ?? "—"}</Td>
+                <Td>{l.sku}</Td>
+                <Td>{l.quantity}</Td>
+                <Td className="whitespace-nowrap">{formatMoney(l.unitPriceMinor, order.totals.currency)}</Td>
               </tr>
             ))}
           </tbody>
         </DataTable>
-        <SummaryRow label="COD amount the courier collects for this parcel" className="mt-3">
-          <b>{formatPKR(parcel.codAmount)}</b>
+        <SummaryRow label="COD amount" className="mt-3">
+          <b>{formatMoney(order.totals.itemsMinor, order.totals.currency)}</b>
         </SummaryRow>
         <SummaryRow label="Aariy commission">
           <span>
-            {parcel.commissionRate}% · {formatPKR(commissionAmount(parcel))}
+            {commission.percent} · {formatMoney(commission.amountMinor, order.totals.currency)}
           </span>
         </SummaryRow>
       </Panel>
 
+      {!isNew && ship.name && (
+        <Panel>
+          <PanelTitle>Ship to</PanelTitle>
+          <div className="text-sm leading-6">
+            <div className="font-medium">{ship.name}</div>
+            {ship.phone && <div>{ship.phone}</div>}
+            {ship.line1 && <div>{ship.line1}</div>}
+            {ship.line2 && <div>{ship.line2}</div>}
+            <div>{[ship.city, ship.region, ship.postalCode].filter(Boolean).join(", ")}</div>
+            {ship.country && <div>{ship.country}</div>}
+          </div>
+        </Panel>
+      )}
+
       <Panel className="flex flex-col gap-3">
         <PanelTitle className="mb-0">Dispatch</PanelTitle>
-        <div className="flex flex-wrap gap-3">
-          {parcel.status === "NEW" ? (
-            <Field label="Dispatch date" htmlFor="d" error={dateError ?? undefined} className="min-w-[180px] flex-1">
+
+        {isNew && (
+          <>
+            <Field label="Dispatch date" htmlFor="d" error={dateError} className="max-w-xs">
               <input
                 id="d"
                 type="date"
                 className={fieldClass}
                 value={dispatchDate}
-                max={parcel.dispatchBy}
-                min={parcel.confirmedAt.slice(0, 10)}
+                min={today}
                 onChange={(e) => setDispatchDate(e.target.value)}
               />
-              {!dateError && (
-                <p className="mb-0 mt-1 text-xs text-muted-foreground">
-                  Promised to the buyer: by {formatLongDate(parcel.dispatchBy)}. You can pick an earlier day.
-                </p>
-              )}
             </Field>
-          ) : (
-            <Field label="Dispatch date" htmlFor="d" className="min-w-[180px] flex-1">
-              <input id="d" className={fieldClass} value={formatLongDate(effectiveDispatchDate(parcel))} readOnly />
-            </Field>
-          )}
-          <Field label="Courier picks up from" htmlFor="pa" className="min-w-[180px] flex-1">
-            <select
-              id="pa"
-              className={fieldClass}
-              value={parcel.pickupAddressId ?? addressId}
-              disabled={parcel.status !== "NEW"}
-              onChange={(e) => setAddressId(e.target.value)}
-            >
-              {pickupAddresses.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}, {a.address}, {a.city}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-
-        {parcel.status === "NEW" && (
-          <>
+            {order.dueDispatch && (
+              <Muted>Promised to the buyer: by {formatLongDate(order.dueDispatch)}</Muted>
+            )}
             <div className="flex flex-wrap gap-3">
               <Btn
                 primary
                 disabled={saving || !!dateError}
-                onClick={async () => notify(await acceptParcel(parcel.id, addressId, dispatchDate))}
+                onClick={async () => done(await accept(order.subOrderNumber, dispatchDate))}
               >
                 Accept order
               </Btn>
-              <Btn disabled={saving} onClick={() => setConfirmReject(true)}>
-                Reject, out of stock
+              <Btn disabled={saving} onClick={() => setRejectOpen(true)}>
+                Reject
               </Btn>
             </div>
-            <Muted>
-              After accepting: mark ready for pickup, download the label. Courier collects the parcel, you do
-              not ship it yourself.
-            </Muted>
           </>
         )}
 
-        {parcel.status === "ACCEPTED" && (
-          <>
-            <div className="flex flex-wrap gap-3">
-              <Btn primary disabled={saving} onClick={async () => notify(await markReady(parcel.id))}>
-                Mark ready for pickup
-              </Btn>
-              <Btn onClick={handleLabel}>Download label</Btn>
-            </div>
-            <Muted>Pack the parcel and stick the label on it, then mark it ready so the courier is booked.</Muted>
-          </>
-        )}
-
-        {parcel.status === "READY_FOR_PICKUP" && (
-          <>
-            <div className="flex flex-wrap gap-3">
-              <Btn onClick={handleLabel}>Print label</Btn>
-            </div>
-            <Muted>
-              The courier will collect the parcel from {address?.label ?? "your pickup address"}. When it leaves,
-              record the dispatch below.
-            </Muted>
-            <DispatchForm parcel={parcel} onDone={notify} />
-          </>
-        )}
-
-        {(parcel.status === "PICKED_UP" || parcel.status === "DELIVERED") && (
+        {!isNew && order.sellerDispatchDate && (
           <Muted>
-            {parcel.status === "PICKED_UP" ? "Dispatched" : "Delivered to the buyer"}
-            {parcel.dispatchedAt && <> on {formatDateTime(parcel.dispatchedAt)}</>}.
-            {parcel.trackingNumber && <> Tracking number: <b className="text-foreground">{parcel.trackingNumber}</b>.</>}
-            {parcel.labelFileName && <> Label: {parcel.labelFileName}.</>}
+            Your dispatch date: <b className="text-foreground">{formatLongDate(order.sellerDispatchDate)}</b>
+            {order.dueDispatch && <> · promised to the buyer by {formatLongDate(order.dueDispatch)}</>}
           </Muted>
         )}
 
-        {parcel.status === "CANCELLED" && <Muted>{parcel.cancelReason ?? "This parcel was cancelled."}</Muted>}
+        {order.status === "ACCEPTED" && <ShipForm order={order} mode="dispatch" onDone={done} />}
+        {order.status === "AWAITING_LABEL" && <ShipForm order={order} mode="tracking" onDone={done} />}
+
+        {order.shipments.length > 0 && (
+          <div className="flex flex-col gap-1 text-sm">
+            <div className="font-medium">Tracking</div>
+            {order.shipments.map((s, i) => (
+              <div key={i} className="text-muted-foreground">
+                {courierLabel(s.courier)} · {s.trackingNumber ? <b className="text-foreground">{s.trackingNumber}</b> : "no tracking yet"} ·{" "}
+                {s.status}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!isNew && order.status !== "ACCEPTED" && order.status !== "AWAITING_LABEL" && order.shipments.length === 0 && (
+          <Muted>Nothing to do on this order.</Muted>
+        )}
       </Panel>
 
+      {order.events.length > 0 && (
+        <Panel>
+          <PanelTitle>History</PanelTitle>
+          <ol className="m-0 flex list-none flex-col gap-3 p-0">
+            {order.events.map((e, i) => (
+              <li key={i} className="flex gap-3 text-sm">
+                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />
+                <div>
+                  <div className="font-medium">{orderStatusLabelMap[e.to] ?? e.to}</div>
+                  <div className="text-[13px] text-muted-foreground">
+                    {formatDateTime(e.at)}
+                    {e.reason && <> · {e.reason}</>}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Panel>
+      )}
+
       <ConfirmDialog
-        open={confirmReject}
-        title={`Reject ${parcel.parcelNumber}?`}
-        description="The order is cancelled because the item is out of stock. Aariy will let the buyer know. This cannot be undone."
+        open={rejectOpen}
+        title={`Reject ${order.subOrderNumber}?`}
+        description={
+          <div className="flex flex-col gap-2">
+            <span>The order is cancelled and Aariy lets the buyer know. This cannot be undone.</span>
+            <Field label="Reason" htmlFor="rj" error={reasonError}>
+              <textarea
+                id="rj"
+                rows={3}
+                maxLength={REJECT_MAX}
+                className={fieldClass}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </Field>
+          </div>
+        }
         confirmLabel="Reject order"
         destructive
         loading={saving}
-        onClose={() => setConfirmReject(false)}
+        onClose={() => setRejectOpen(false)}
         onConfirm={async () => {
-          const res = await rejectParcel(parcel.id);
-          setConfirmReject(false);
-          notify(res);
+          if (reasonError) return;
+          const res = await reject(order.subOrderNumber, reason.trim());
+          setRejectOpen(false);
+          done(res);
         }}
       />
     </>
   );
 }
 
-/* ---------------- Record dispatch ---------------- */
+/* ---------------- Dispatch / add tracking ---------------- */
 
-function DispatchForm({ parcel, onDone }: { parcel: Parcel; onDone: (res: OrderResult) => void }) {
-  const { saving, recordDispatch } = useOrdersStore();
+function ShipForm({
+  order,
+  mode,
+  onDone,
+}: {
+  order: OrderDetail;
+  mode: "dispatch" | "tracking";
+  onDone: (res: OrderResult) => void;
+}) {
+  const { saving, dispatch, addTracking } = useOrdersStore();
+  const courierCode = courierFor(order.destination ?? order.shipTo.country);
   const [tracking, setTracking] = useState("");
-  const [when, setWhen] = useState(() => toLocalInput(new Date()));
-  const [labelFile, setLabelFile] = useState<File | null>(null);
-  const [errors, setErrors] = useState<DispatchErrors>({});
+  const [error, setError] = useState<string>();
+  const required = mode === "tracking";
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    // datetime-local has no zone; Date reads it as local time.
-    const dispatchedAt = when ? new Date(when).toISOString() : "";
-    const input = { trackingNumber: tracking, dispatchedAt, labelFileName: labelFile?.name ?? null };
-    const errs = validateDispatch(input);
-    setErrors(errs);
-    if (Object.keys(errs).length) return;
-    // TODO(api): upload the label file to storage with the dispatch request.
-    onDone(await recordDispatch(parcel.id, input));
+    const err = trackingError(tracking, required);
+    setError(err);
+    if (err) return;
+    const trackingNumber = tracking.trim();
+    onDone(
+      mode === "dispatch"
+        ? await dispatch(order.subOrderNumber, { courierCode, trackingNumber: trackingNumber || undefined })
+        : await addTracking(order.subOrderNumber, { courierCode, trackingNumber }),
+    );
   };
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3 rounded-xl border border-border p-4">
-      <div className="text-sm font-semibold">Record dispatch</div>
+      <div className="text-sm font-semibold">{mode === "dispatch" ? "Dispatch" : "Add tracking"}</div>
       <div className="flex flex-wrap gap-3">
-        <Field label="Tracking number" htmlFor="tn" error={errors.trackingNumber} className="min-w-[180px] flex-1">
+        <Field label="Courier" htmlFor="cr" className="min-w-[200px] flex-1">
+          <input id="cr" className={fieldClass} value={courierLabel(courierCode)} readOnly />
+        </Field>
+        <Field
+          label={mode === "dispatch" ? "Tracking number (optional)" : "Tracking number"}
+          htmlFor="tn"
+          error={error}
+          className="min-w-[200px] flex-1"
+        >
           <input
             id="tn"
             autoComplete="off"
+            maxLength={64}
             className={fieldClass}
-            placeholder="e.g. LEO-88231904"
+            placeholder="e.g. TRK123456"
             value={tracking}
             onChange={(e) => setTracking(e.target.value)}
           />
         </Field>
-        <Field label="Dispatched at" htmlFor="dt" error={errors.dispatchedAt} className="min-w-[180px] flex-1">
-          <input
-            id="dt"
-            type="datetime-local"
-            className={fieldClass}
-            value={when}
-            max={toLocalInput(new Date())}
-            onChange={(e) => setWhen(e.target.value)}
-          />
-        </Field>
       </div>
-      <Field label="Courier label (optional, if the courier gave you one)" htmlFor="lf">
-        <input
-          id="lf"
-          type="file"
-          accept="application/pdf,image/*"
-          className={cn(fieldClass, "py-2")}
-          onChange={(e) => setLabelFile(e.target.files?.[0] ?? null)}
-        />
-      </Field>
+      {mode === "dispatch" && (
+        <Muted>Without a tracking number the order waits as &quot;Awaiting tracking&quot; until you add it.</Muted>
+      )}
       <div>
         <Btn primary type="submit" disabled={saving}>
-          Save dispatch
+          {mode === "dispatch" ? "Dispatch" : "Add tracking"}
         </Btn>
       </div>
     </form>
