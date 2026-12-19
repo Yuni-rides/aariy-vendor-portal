@@ -234,6 +234,9 @@ export function productFrom(d: any): Product {
     .map((i: any, n: number) => (typeof i === "string" ? { key: i, url: undefined, position: n } : i))
     .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0));
   const collections = productCollectionsFrom(d?.collections);
+  // Removed variants still come back with isActive: false (past orders use them). Keep them out of the form:
+  // they would show as if never removed, and sending them in a save would turn them on again.
+  const variants = (Array.isArray(d.variants) ? d.variants : []).filter((v: any) => v?.isActive !== false);
   return {
     id: d.id,
     slug: d.slug ?? undefined,
@@ -246,7 +249,7 @@ export function productFrom(d: any): Product {
     dispatchMinDays: Number(d.dispatchMinDays ?? 2),
     dispatchMaxDays: Number(d.dispatchMaxDays ?? 4),
     attributes: d.attributes && typeof d.attributes === "object" ? d.attributes : {},
-    variants: (Array.isArray(d.variants) ? d.variants : []).map((v: any) => ({
+    variants: variants.map((v: any) => ({
       id: v.id,
       size: v.size ?? "",
       colour: v.color ?? v.colour ?? "",

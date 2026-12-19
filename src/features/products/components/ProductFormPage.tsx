@@ -288,8 +288,8 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
   const vFields = variantFieldsOf(category);
   const freeColour = !colourIsVariant(category);
   const showSizeChart = needsSizeChart(category);
-  // No variant fields and no size chart (e.g. bags): no Size column; every variant is sent as "One Size".
-  const showSizeBox = vFields.length > 0 || showSizeChart;
+  // No size chart (e.g. bags, serums): size is free text like "30ml"; left empty it is sent as "One Size".
+  const sizeOptional = vFields.length === 0 && !showSizeChart;
 
   // Categories without variant fields: an empty size becomes "One Size" (one-piece products).
   const noVariantFields = !!category && category.fieldsLoaded !== false && vFields.length === 0;
@@ -432,7 +432,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
       description: form.description.trim(),
       variants: form.variants.map((v) =>
         withVariantLabels(
-          { ...v, sku: v.sku.trim(), size: showSizeBox ? v.size.trim() : "One Size", colour: v.colour.trim() },
+          { ...v, sku: v.sku.trim(), size: v.size.trim() || (sizeOptional ? "One Size" : ""), colour: v.colour.trim() },
           category,
         ),
       ),
@@ -659,8 +659,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
               <div className="flex flex-col gap-1.5">
                 <PanelTitle className="mb-0 text-base">Variants</PanelTitle>
                 <p className="m-0 text-[13px] text-muted-foreground">
-                  {showSizeBox ? "One row for each size and colour you sell." : "One row for each colour you sell."} Stock is
-                  what you have on hand.
+                  One row for each size and colour you sell. Stock is what you have on hand.
                 </p>
               </div>
               {/* relative: keeps the hidden "Remove" header label inside the scroll box. */}
@@ -674,11 +673,11 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                             {vf.label} <span className="text-destructive">*</span>
                           </th>
                         ))
-                      ) : showSizeBox ? (
+                      ) : (
                         <th className="whitespace-nowrap pb-2 pr-2">
-                          Size <span className="text-destructive">*</span>
+                          Size {!sizeOptional && <span className="text-destructive">*</span>}
                         </th>
-                      ) : null}
+                      )}
                       {freeColour && <th className="whitespace-nowrap pb-2 pr-2">Colour</th>}
                       <th className="whitespace-nowrap pb-2 pr-2">
                         SKU <span className="text-destructive">*</span>
@@ -729,7 +728,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                               )}
                             </td>
                           ))
-                        ) : showSizeBox ? (
+                        ) : (
                           <td className="py-1.5 pr-2">
                             <input
                               aria-label={`Size, row ${i + 1}`}
@@ -740,7 +739,7 @@ export default function ProductFormPage({ productId }: { productId?: string }) {
                               onChange={(e) => setVariant(v.id, { size: e.target.value })}
                             />
                           </td>
-                        ) : null}
+                        )}
                         {freeColour && (
                           <td className="py-1.5 pr-2">
                             <input
