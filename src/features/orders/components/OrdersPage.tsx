@@ -319,6 +319,7 @@ function OrderDetailView({ order, onChanged }: { order: OrderDetail; onChanged: 
 
         {order.status === "ACCEPTED" && <ShipForm order={order} mode="dispatch" onDone={done} />}
         {order.status === "AWAITING_LABEL" && <ShipForm order={order} mode="tracking" onDone={done} />}
+        {order.status === "DELIVERY_FAILED" && <ShipForm order={order} mode="resend" onDone={done} />}
 
         {order.shipments.length > 0 && (
           <div className="flex flex-col gap-1 text-sm">
@@ -392,20 +393,22 @@ function OrderDetailView({ order, onChanged }: { order: OrderDetail; onChanged: 
 
 /* ---------------- Dispatch / add tracking ---------------- */
 
+const SHIP_LABEL = { dispatch: "Dispatch", tracking: "Add tracking", resend: "Send again" } as const;
+
 function ShipForm({
   order,
   mode,
   onDone,
 }: {
   order: OrderDetail;
-  mode: "dispatch" | "tracking";
+  mode: keyof typeof SHIP_LABEL;
   onDone: (res: OrderResult) => void;
 }) {
   const { saving, dispatch, addTracking } = useOrdersStore();
   const courierCode = courierFor(order.destination ?? order.shipTo.country);
   const [tracking, setTracking] = useState("");
   const [error, setError] = useState<string>();
-  const required = mode === "tracking";
+  const required = mode !== "dispatch";
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -414,7 +417,7 @@ function ShipForm({
     if (err) return;
     const trackingNumber = tracking.trim();
     onDone(
-      mode === "dispatch"
+      mode !== "tracking"
         ? await dispatch(order.subOrderNumber, { courierCode, trackingNumber: trackingNumber || undefined })
         : await addTracking(order.subOrderNumber, { courierCode, trackingNumber }),
     );
@@ -422,13 +425,13 @@ function ShipForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3 rounded-xl border border-border p-4">
-      <div className="text-sm font-semibold">{mode === "dispatch" ? "Dispatch" : "Add tracking"}</div>
+      <div className="text-sm font-semibold">{SHIP_LABEL[mode]}</div>
       <div className="flex flex-wrap gap-3">
         <Field label="Courier" htmlFor="cr" className="min-w-[200px] flex-1">
           <input id="cr" className={fieldClass} value={courierLabel(courierCode)} readOnly />
         </Field>
         <Field
-          label={mode === "dispatch" ? "Tracking number (optional)" : "Tracking number"}
+          label={required ? "Tracking number" : "Tracking number (optional)"}
           htmlFor="tn"
           error={error}
           className="min-w-[200px] flex-1"
@@ -449,7 +452,7 @@ function ShipForm({
       )}
       <div>
         <Btn primary type="submit" disabled={saving}>
-          {mode === "dispatch" ? "Dispatch" : "Add tracking"}
+          {SHIP_LABEL[mode]}
         </Btn>
       </div>
     </form>
