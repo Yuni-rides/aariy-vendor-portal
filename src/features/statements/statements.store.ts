@@ -1,35 +1,35 @@
 import { create } from "zustand";
-import { STATEMENTS_MOCK } from "./statements.mock";
-import { Statement } from "./statements.types";
+import { AUTH_BYPASS } from "@/features/auth/auth.mock";
+import { statementsApi } from "./statements.api";
+import { PayoutState, Statement } from "./statements.types";
 
 type StatementsStore = {
   loading: boolean;
   error: string | null;
   loaded: boolean;
+  /** Newest month first. */
   statements: Statement[];
+  payout: PayoutState;
 
   fetchStatements: () => Promise<void>;
 };
 
-export const useStatementsStore = create<StatementsStore>((set, get) => ({
+export const useStatementsStore = create<StatementsStore>((set) => ({
   loading: false,
   error: null,
   loaded: false,
   statements: [],
+  payout: { balance: 0, blockedBy: [] },
 
   fetchStatements: async () => {
-    if (get().loaded) return;
+    // Test mode has no server to read statements from.
+    if (AUTH_BYPASS) return set({ loaded: true });
     set({ loading: true, error: null });
     try {
-      // TODO(api): const res = await statementsApi.list();
-      const { statements } = STATEMENTS_MOCK;
-      set({
-        statements: [...statements].sort((a, b) => b.month.localeCompare(a.month)),
-        loading: false,
-        loaded: true,
-      });
+      const { statements, payout } = await statementsApi.list();
+      set({ statements, payout, loading: false, loaded: true });
     } catch (e: any) {
-      set({ error: e?.response?.data?.message ?? "Something went wrong", loading: false });
+      set({ error: e?.response?.data?.message ?? "Could not load your statements.", loading: false });
     }
   },
 }));

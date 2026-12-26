@@ -1,40 +1,43 @@
-export type StatementStatus = "PENDING" | "HELD" | "PAID";
+/** NOTHING_DUE: refunds and fees took the whole month, so there is nothing to transfer. */
+export type StatementStatus = "PENDING" | "HELD" | "PAID" | "NOTHING_DUE";
 
-/** What the seller still has to add before payouts are released. */
-export type PayoutRequirement = "NTN" | "VERIFIED_BANK_ACCOUNT";
+/** What still stops payouts (from the API). */
+export type PayoutBlock = "SELLER_SUSPENDED" | "TAX_ID_MISSING" | "BANK_NOT_VERIFIED";
 
-/**
- * Monthly statement. All amounts are in PKR and come from Aariy's ledger;
- * the portal shows them as they are and never recalculates them.
- */
-export type Statement = {
+/** Money in PKR, as Aariy worked it out; the portal never recalculates it. */
+export type StatementTotals = {
+  grossSales: number;
+  refunds: number;
+  commission: number;
+  serviceFee: number;
+  tax: number;
+  netPayout: number;
+};
+
+/** A monthly statement Aariy has issued. */
+export type Statement = StatementTotals & {
   id: string;
   /** First day of the month, e.g. "2026-10-01". */
   month: string;
-  parcelCount: number;
-  grossSales: number;
-  refunds: number;
-  /** Aariy commission in percent, per parcel. */
-  commissionRate: number;
-  commission: number;
-  /** Withholding tax. */
-  tax: number;
-  /** Held back until the return window closes; released in a later statement. */
-  reserve: number;
-  netPayout: number;
+  /** Orders delivered in the month. */
+  orderCount: number;
   status: StatementStatus;
-  /** Date the statement was issued (after the return window closed). */
+  /** What is still to be paid of it (less than netPayout after a part payment). */
+  due: number;
   issuedAt: string;
-  paidAt?: string | null;
-  /** Bank transfer reference, once paid. */
-  paymentReference?: string | null;
+  hasPdf: boolean;
+  /** Once paid: the day and bank reference of the transfer that completed it. */
+  paidOn: string | null;
+  paymentReference: string | null;
 };
 
-export type PayoutHold = {
-  onHold: boolean;
-  missing: PayoutRequirement[];
+export type PayoutState = {
+  /** What Aariy owes today, including this month's deliveries. */
+  balance: number;
+  blockedBy: PayoutBlock[];
 };
 
-export type StatementsData = {
-  statements: Statement[];
-};
+export type StatementList = { statements: Statement[]; payout: PayoutState };
+
+/** The month so far; it can still change. */
+export type MonthSoFar = StatementTotals & { month: string };

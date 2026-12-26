@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { toast } from "@/hooks/useToast";
-import { formatPKR } from "@/lib/format";
 import { useOrdersStore } from "@/features/orders/orders.store";
 import type { OrderRow } from "@/features/orders/orders.types";
 import {
@@ -15,11 +14,11 @@ import {
   orderStatusToneMap,
   todayIso,
 } from "@/features/orders/orders.helpers";
-import { useProductsStore } from "@/features/products/products.store";
-import { useBrandProfileStore } from "@/features/brand-profile/brand-profile.store";
-import { alertText, lowStockAlerts } from "@/features/stock/stock.helpers";
+import { useAuthStore } from "@/features/auth/auth.store";
+import { accountStatusOf, canAccess } from "@/features/auth/seller-access";
+import { alertText, stockLabel } from "@/features/stock/stock.helpers";
 import { useStatementsStore } from "@/features/statements/statements.store";
-import { monthName, nextUnpaid } from "@/features/statements/statements.helpers";
+import { formatAmount, missingText, monthName, nextUnpaid } from "@/features/statements/statements.helpers";
 import {
   Btn,
   DataTable,
@@ -36,32 +35,28 @@ import { useDashboardStore } from "../dashboard.store";
 
 const INBOX_LIMIT = 5;
 
-const accountBadge = {
-  APPROVED: { label: "Approved seller", tone: "success" },
-  PENDING: { label: "Approval pending", tone: "warning" },
-  SUSPENDED: { label: "Suspended", tone: "danger" },
-} as const;
-
 export default function DashboardPage() {
   const { data, loading, error, fetchDashboard } = useDashboardStore();
   const { inbox, inboxLoading: ordersLoading, counts, saving, fetchInbox, accept } = useOrdersStore();
-  const fetchProfile = useBrandProfileStore((s) => s.fetchProfile);
-  const { products, loading: productsLoading, fetchProducts } = useProductsStore();
-  const { statements, loaded: statementsLoaded, fetchStatements } = useStatementsStore();
+  const { statements, payout, loaded: statementsLoaded, error: statementsError, fetchStatements } = useStatementsStore();
+  const user = useAuthStore((s) => s.user);
+  const canStock = canAccess(user, "/stock");
+  const canStatements = canAccess(user, "/statements");
 
   useEffect(() => {
-    fetchDashboard();
+    fetchDashboard({ stock: canStock, statements: canStatements });
+    if (canStatements) fetchStatements();
+  }, [fetchDashboard, fetchStatements, canStock, canStatements]);
+
+  useEffect(() => {
     fetchInbox(INBOX_LIMIT);
-    fetchProducts();
-    fetchStatements();
-    fetchProfile();
-  }, [fetchDashboard, fetchInbox, fetchProducts, fetchStatements, fetchProfile]);
+  }, [fetchInbox]);
 
   const upcoming = nextUnpaid(statements);
 
   const newCount = counts.NEW ?? 0;
   const toDispatch = counts.TO_PACK ?? 0;
-  const alerts = useMemo(() => lowStockAlerts(products), [products]);
+  const stock = data?.stock;
 
   const handleAccept = async (o: OrderRow) => {
     // Quick accept keeps the promised dispatch date (or today if that has passed); it can be changed on the order page.
@@ -85,16 +80,16 @@ export default function DashboardPage() {
   const stats = [
     { label: "New orders", value: newCount, busy: ordersLoading },
     { label: "Awaiting dispatch", value: toDispatch, busy: ordersLoading },
-    { label: "Low stock variants", value: alerts.length, busy: productsLoading },
-    { label: "Net payout this month", value: data ? formatPKR(data.payout.netPayoutThisMonth) : "", busy: loading || !data },
+    ...(canStock ? [{ label: "Low stock variants", value: stock?.count ?? "—", busy: loading }] : []),
+    ...(canStatements
+      ? [{ label: "Net payout this month", value: data?.month ? formatAmount(data.month.netPayout) : "—", busy: loading }]
+      : []),
   ];
-
-  const badge = data ? accountBadge[data.accountStatus] : null;
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title="Dashboard">
-        {badge && <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
+        {accountStatusOf(user) === "APPROVED" && <StatusBadge tone="success">Approved seller</StatusBadge>}
         <Link href="/products/new" className={btnClass(true)}>
           Add product
         </Link>
@@ -161,40 +156,52 @@ export default function DashboardPage() {
         </Panel>
 
         <div className="flex min-w-0 flex-col gap-4">
-          <Panel>
-            <PanelTitle>Stock alerts</PanelTitle>
-            <div className="flex flex-col gap-3">
-              {alerts.map((a) => (
-                <div key={a.variantId} className="flex items-center justify-between gap-3 text-sm">
-                  <span>{a.label}</span>
-                  <StatusBadge tone={a.tone}>{alertText(a.available)}</StatusBadge>
-                </div>
-              ))}
-              {!productsLoading && alerts.length === 0 && <Muted>All variants are well stocked.</Muted>}
-              {alerts.length > 0 && (
-                <Link href="/stock" className="text-[13px] text-primary hover:underline">
-                  Update stock
-                </Link>
-              )}
-            </div>
-          </Panel>
+          {canStock && (
+            <Panel>
+              <PanelTitle>Stock alerts</PanelTitle>
+              <div className="flex flex-col gap-3">
+                {stock?.items.map((v) => (
+                  <div key={v.variantId} className="flex items-center justify-between gap-3 text-sm">
+                    <span>{stockLabel(v)}</span>
+                    <StatusBadge tone={v.status === "OUT" ? "danger" : "warning"}>{alertText(v.available)}</StatusBadge>
+                  </div>
+                ))}
+                {stock?.count === 0 && <Muted>All variants are well stocked.</Muted>}
+                {!!stock?.count && (
+                  <Link href="/stock" className="text-[13px] text-primary hover:underline">
+                    Update stock
+                  </Link>
+                )}
+              </div>
+            </Panel>
+          )}
 
-          <Panel>
-            <PanelTitle>Next payout</PanelTitle>
-            {!statementsLoaded ? (
-              <Skeleton className="my-2 h-16 w-full" />
-            ) : upcoming ? (
-              <>
-                <Muted>Statement for {monthName(upcoming)}, after 7-day return window closes</Muted>
-                <div className="my-2 text-[28px] font-semibold">{formatPKR(upcoming.netPayout)}</div>
-              </>
-            ) : (
-              <Muted className="mb-3">All statements are paid.</Muted>
-            )}
-            <Link href="/statements" className={btnClass()}>
-              View statement
-            </Link>
-          </Panel>
+          {canStatements && (
+            <Panel>
+              <PanelTitle>Next payout</PanelTitle>
+              {statementsError ? (
+                <p className="mt-0 text-sm text-destructive">{statementsError}</p>
+              ) : !statementsLoaded ? (
+                <Skeleton className="my-2 h-16 w-full" />
+              ) : upcoming ? (
+                <>
+                  <Muted>
+                    {payout.blockedBy.length > 0
+                      ? `On hold until you have ${missingText(payout.blockedBy)}`
+                      : `For your ${monthName(upcoming)} statement`}
+                  </Muted>
+                  <div className="my-2 text-[28px] font-semibold">{formatAmount(upcoming.due)}</div>
+                </>
+              ) : (
+                <Muted className="mb-3">
+                  {statements.length ? "All statements are paid." : "Your first statement comes after your first month of sales."}
+                </Muted>
+              )}
+              <Link href="/statements" className={btnClass()}>
+                View statements
+              </Link>
+            </Panel>
+          )}
         </div>
       </div>
     </div>

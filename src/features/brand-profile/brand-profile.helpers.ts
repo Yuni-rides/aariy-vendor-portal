@@ -1,5 +1,4 @@
 import type { StatusTone } from "@/components/ui/StatusBadge";
-import type { PayoutRequirement } from "@/features/statements/statements.types";
 import type { BrandChangeFields } from "./brand-profile.api";
 import {
   AddressInput,
@@ -176,13 +175,4 @@ export function validateAddress(a: AddressInput): AddressErrors {
   if (!a.contactName?.trim()) e.contactName = "Who should the courier ask for?";
   if (!a.phone || !isValidPkMobile(a.phone)) e.phone = "Use a mobile number like 0300 1234567.";
   return e;
-}
-
-/** What still blocks payouts. */
-export function payoutRequirements(p: BrandProfile | null): PayoutRequirement[] {
-  if (!p) return [];
-  const missing: PayoutRequirement[] = [];
-  if (!p.legal.ntnMasked) missing.push("NTN");
-  if (p.bank?.status !== "VERIFIED") missing.push("VERIFIED_BANK_ACCOUNT");
-  return missing;
 }

@@ -1,11 +1,15 @@
-export type SellerAccountStatus = "APPROVED" | "PENDING" | "SUSPENDED";
+import type { MonthSoFar } from "@/features/statements/statements.types";
+import type { StockItem } from "@/features/stock/stock.types";
 
-export type PayoutSummary = {
-  /** Net payout for the current month so far. */
-  netPayoutThisMonth: number;
+export type StockAlerts = {
+  /** Variants that are low or sold out, same count as the Stock page. */
+  count: number;
+  /** The first few, lowest first. */
+  items: StockItem[];
 };
 
+/** null = this person's role or plan has no Stock / Statements. */
 export type DashboardData = {
-  accountStatus: SellerAccountStatus;
-  payout: PayoutSummary;
+  stock: StockAlerts | null;
+  month: MonthSoFar | null;
 };

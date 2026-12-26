@@ -4,11 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { toast } from "@/hooks/useToast";
-import { formatPKR } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useAuthStore } from "@/features/auth/auth.store";
-import { useBrandProfileStore } from "@/features/brand-profile/brand-profile.store";
-import { payoutRequirements } from "@/features/brand-profile/brand-profile.helpers";
 import { formatLongDate } from "@/features/orders/orders.helpers";
 import {
   Btn,
@@ -25,6 +21,7 @@ import { useStatementsStore } from "../statements.store";
 import { Statement } from "../statements.types";
 import {
   breakdownLines,
+  formatAmount,
   missingText,
   monthLabel,
   monthName,
@@ -32,33 +29,32 @@ import {
   statementStatusLabelMap,
   statementStatusToneMap,
 } from "../statements.helpers";
-import { downloadStatementPdf } from "../statements.pdf";
+import { statementsApi } from "../statements.api";
 
 export default function StatementsPage() {
-  const { statements, loading, error, fetchStatements } = useStatementsStore();
-  const profile = useBrandProfileStore((s) => s.profile);
-  const fetchProfile = useBrandProfileStore((s) => s.fetchProfile);
-  // TODO(api): the backend should return the hold reason with the statements.
-  const missing = payoutRequirements(profile);
-  const user = useAuthStore((s) => s.user);
+  const { statements, payout, loading, error, fetchStatements } = useStatementsStore();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
 
   useEffect(() => {
     fetchStatements();
-    fetchProfile();
-  }, [fetchStatements, fetchProfile]);
+  }, [fetchStatements]);
 
   const selected = statements.find((s) => s.id === selectedId) ?? statements[0] ?? null;
   const unpaid = nextUnpaid(statements);
 
   const handlePdf = async (s: Statement) => {
     setDownloading(s.id);
+    // Opened before the request: browsers block a tab opened after waiting.
+    const tab = window.open("", "_blank");
     try {
-      const sellerName = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || "Seller";
-      await downloadStatementPdf(s, sellerName);
+      const url = await statementsApi.pdfUrl(s.id);
+      if (!url) throw new Error("No link");
+      if (tab) tab.location.href = url;
+      else window.location.href = url;
     } catch {
-      toast({ title: "Could not create the PDF", variant: "destructive" });
+      tab?.close();
+      toast({ title: "Could not open the PDF", variant: "destructive" });
     } finally {
       setDownloading(null);
     }
@@ -68,9 +64,9 @@ export default function StatementsPage() {
     <div className="flex flex-col gap-5">
       <PageHeader title="Statements" />
 
-      {missing.length > 0 && (
+      {payout.blockedBy.length > 0 && (
         <Panel className="border-[#E8CC8A] bg-[#FFF1D6] text-sm">
-          <b>Payouts are on hold.</b> Add {missingText(missing)} to receive
+          <b>Payouts are on hold.</b> You need {missingText(payout.blockedBy)} to receive
           {unpaid ? ` your ${monthName(unpaid)} payout` : " your payouts"}.{" "}
           <Link href="/brand-profile" className="text-primary underline">
             Go to Brand profile
@@ -89,7 +85,6 @@ export default function StatementsPage() {
               <Th>Refunds</Th>
               <Th>Commission</Th>
               <Th>Tax</Th>
-              <Th>Reserve</Th>
               <Th>Net payout</Th>
               <Th>Status</Th>
               <Th />
@@ -104,12 +99,11 @@ export default function StatementsPage() {
                 aria-selected={selected?.id === s.id}
               >
                 <Td className="whitespace-nowrap font-medium">{monthLabel(s)}</Td>
-                <Td className="whitespace-nowrap">{formatPKR(s.grossSales)}</Td>
-                <Td className="whitespace-nowrap">{formatPKR(s.refunds)}</Td>
-                <Td className="whitespace-nowrap">{formatPKR(s.commission)}</Td>
-                <Td className="whitespace-nowrap">{formatPKR(s.tax)}</Td>
-                <Td className="whitespace-nowrap">{formatPKR(s.reserve)}</Td>
-                <Td className="whitespace-nowrap font-semibold">{formatPKR(s.netPayout)}</Td>
+                <Td className="whitespace-nowrap">{formatAmount(s.grossSales)}</Td>
+                <Td className="whitespace-nowrap">{formatAmount(s.refunds)}</Td>
+                <Td className="whitespace-nowrap">{formatAmount(s.commission)}</Td>
+                <Td className="whitespace-nowrap">{formatAmount(s.tax)}</Td>
+                <Td className="whitespace-nowrap font-semibold">{formatAmount(s.netPayout)}</Td>
                 <Td>
                   <StatusBadge tone={statementStatusToneMap[s.status]}>
                     {statementStatusLabelMap[s.status]}
@@ -117,7 +111,7 @@ export default function StatementsPage() {
                 </Td>
                 <Td className="text-right">
                   <Btn
-                    disabled={downloading === s.id}
+                    disabled={!s.hasPdf || downloading === s.id}
                     onClick={(e) => {
                       e.stopPropagation();
                       handlePdf(s);
@@ -130,8 +124,8 @@ export default function StatementsPage() {
             ))}
           </tbody>
         </DataTable>
-        {loading && <EmptyState>Loading...</EmptyState>}
-        {!loading && statements.length === 0 && <EmptyState>No statements yet</EmptyState>}
+        {loading && statements.length === 0 && <EmptyState>Loading...</EmptyState>}
+        {!loading && !error && statements.length === 0 && <EmptyState>No statements yet</EmptyState>}
       </Panel>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -148,24 +142,26 @@ export default function StatementsPage() {
                 <span>{l.label}</span>
                 <b className="whitespace-nowrap">
                   {l.deduct ? "− " : ""}
-                  {formatPKR(l.amount)}
+                  {formatAmount(l.amount)}
                 </b>
               </div>
             ))}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-sm">
               <span className="font-semibold">Net payout</span>
-              <b className="whitespace-nowrap text-base">{formatPKR(selected.netPayout)}</b>
+              <b className="whitespace-nowrap text-base">{formatAmount(selected.netPayout)}</b>
             </div>
+            {selected.due > 0 && selected.due < selected.netPayout && (
+              <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                <span>Still to be paid</span>
+                <b className="whitespace-nowrap">{formatAmount(selected.due)}</b>
+              </div>
+            )}
             <Muted>
-              {selected.parcelCount} parcels · issued {formatLongDate(selected.issuedAt)}
-              {selected.status === "PAID" && selected.paidAt && (
-                <>
-                  {" "}
-                  · paid {formatLongDate(selected.paidAt)}
-                  {selected.paymentReference && <> · ref {selected.paymentReference}</>}
-                </>
-              )}
-              {selected.status === "HELD" && " · released once payout details are complete"}
+              {selected.orderCount} {selected.orderCount === 1 ? "order" : "orders"} delivered · issued{" "}
+              {formatLongDate(selected.issuedAt)}
+              {selected.paidOn && <> · paid {formatLongDate(selected.paidOn)}</>}
+              {selected.paymentReference && <> · ref {selected.paymentReference}</>}
+              {selected.status === "HELD" && " · paid once your payout details are verified"}
             </Muted>
           </Panel>
         )}
@@ -173,11 +169,11 @@ export default function StatementsPage() {
         <Panel>
           <PanelTitle>How payouts work</PanelTitle>
           <p className="m-0 text-[13px] text-muted-foreground">
-            Statements are issued monthly after the return window closes. Paid by bank transfer. Each statement
-            matches Aariy’s ledger.
+            Aariy issues a statement for each month. A sale counts in the month it was delivered, and a refund in the
+            month it was completed.
           </p>
           <p className="mb-0 mt-3 text-[13px] text-muted-foreground">
-            Reserve is held back for returns still in their window and is released in a later statement.
+            Payouts are bank transfers and pay the oldest month first.
           </p>
         </Panel>
       </div>

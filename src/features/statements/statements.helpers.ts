@@ -1,44 +1,51 @@
 import { format, parseISO } from "date-fns";
 import type { StatusTone } from "@/components/ui/StatusBadge";
-import { PayoutRequirement, Statement, StatementStatus } from "./statements.types";
+import { PayoutBlock, Statement, StatementStatus } from "./statements.types";
+
+/** Like formatPKR but keeps the paisa, so it matches the bank transfer. */
+export const formatAmount = (amount: number) =>
+  `${amount < 0 ? "− " : ""}PKR ${Math.abs(amount).toLocaleString("en-PK", {
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
 
 export const statementStatusLabelMap: Record<StatementStatus, string> = {
   PENDING: "Pending",
   HELD: "Held",
   PAID: "Paid",
+  NOTHING_DUE: "Nothing due",
 };
 
 export const statementStatusToneMap: Record<StatementStatus, StatusTone> = {
   PENDING: "info",
   HELD: "warning",
   PAID: "success",
+  NOTHING_DUE: "neutral",
 };
 
-const requirementLabelMap: Record<PayoutRequirement, string> = {
-  NTN: "your NTN",
-  VERIFIED_BANK_ACCOUNT: "a verified bank account",
+const blockLabelMap: Record<PayoutBlock, string> = {
+  SELLER_SUSPENDED: "an active seller account",
+  TAX_ID_MISSING: "a verified NTN",
+  BANK_NOT_VERIFIED: "a verified bank account",
 };
 
-/** "your NTN and a verified bank account" */
-export const missingText = (missing: PayoutRequirement[]) => {
-  const parts = missing.map((m) => requirementLabelMap[m]);
-  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-};
+/** "a verified NTN and a verified bank account" */
+export const missingText = (blocks: PayoutBlock[]) => blocks.map((b) => blockLabelMap[b]).join(" and ");
 
 /** "October 2026" */
-export const monthLabel = (s: Statement) => format(parseISO(s.month), "MMMM yyyy");
+export const monthLabel = (s: { month: string }) => format(parseISO(s.month), "MMMM yyyy");
 /** "October" */
-export const monthName = (s: Statement) => format(parseISO(s.month), "MMMM");
+export const monthName = (s: { month: string }) => format(parseISO(s.month), "MMMM");
 
-/** The statement waiting to be paid (newest first), if any. */
+/** The oldest statement still to be paid: transfers pay the oldest month first. */
 export const nextUnpaid = (statements: Statement[]) =>
-  [...statements].sort((a, b) => b.month.localeCompare(a.month)).find((s) => s.status !== "PAID");
+  [...statements].sort((a, b) => a.month.localeCompare(b.month)).find((s) => s.due > 0);
 
 /** Breakdown lines in the order they appear on the statement. */
 export const breakdownLines = (s: Statement) => [
   { label: "Gross sales", amount: s.grossSales, deduct: false },
   { label: "Refunds", amount: s.refunds, deduct: true },
-  { label: `Aariy commission (${s.commissionRate}% per parcel)`, amount: s.commission, deduct: true },
+  { label: "Aariy commission", amount: s.commission, deduct: true },
+  ...(s.serviceFee ? [{ label: "Service fee", amount: s.serviceFee, deduct: true }] : []),
   { label: "Tax", amount: s.tax, deduct: true },
-  { label: "Held in reserve (return window)", amount: s.reserve, deduct: true },
 ];
