@@ -3,7 +3,7 @@ import type { AuthUser, SellerAccountStatus, SellerRole } from "./auth.types";
 /**
  * Which portal sections each seller role can open (SOW 4.5).
  * Owner sees everything. Manager: everything except Team.
- * Catalogue: Products and Stock. Orders: Orders and Returns.
+ * Catalogue: Products, Sales and Stock. Orders: Orders and Returns.
  */
 export const ROLE_ACCESS: Record<SellerRole, string[] | "ALL"> = {
   OWNER: "ALL",
@@ -11,13 +11,14 @@ export const ROLE_ACCESS: Record<SellerRole, string[] | "ALL"> = {
     "/dashboard",
     "/orders",
     "/products",
+    "/sales",
     "/stock",
     "/returns",
     "/statements",
     "/brand-profile",
     "/api-keys",
   ],
-  CATALOGUE: ["/products", "/stock"],
+  CATALOGUE: ["/products", "/sales", "/stock"],
   ORDERS: ["/orders", "/returns"],
   // Custom roles always come with seller.permissions; nothing opens without them.
   CUSTOM: [],
@@ -28,7 +29,7 @@ export const ROLE_ACCESS: Record<SellerRole, string[] | "ALL"> = {
  * Custom roles (Team › Roles) are any mix of these. TEAM_MANAGE stays with the owner.
  */
 export const PERMISSION_PATHS: Record<string, string[]> = {
-  PRODUCTS: ["/products"],
+  PRODUCTS: ["/products", "/sales"],
   STOCK: ["/stock"],
   ORDERS: ["/orders"],
   RETURNS: ["/returns"],
@@ -82,6 +83,7 @@ const PLAN_MODULE_PATHS: [path: string, module: string][] = [
   // Before /products: it sits inside it.
   ["/products/collections", "collections"],
   ["/products", "products"],
+  ["/sales", "products"],
   ["/stock", "stock"],
   ["/returns", "returns"],
   ["/statements", "statements"],

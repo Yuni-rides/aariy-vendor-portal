@@ -17,6 +17,7 @@ import {
   User,
   LogOut,
   Lock,
+  Tag,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,7 @@ import {
 } from "./ui/DropdownMenu";
 import { useAuthStore } from "@/features/auth/auth.store";
 import { canAccess, isLiveSeller, mayOpen, mustChangePassword } from "@/features/auth/seller-access";
+import { NotificationBell } from "@/features/sales/components/NotificationBell";
 import { SellerGate } from "@/components/SellerGate";
 
 type NavItem = {
@@ -61,6 +63,7 @@ const NAV_ITEMS: NavItem[] = [
       { label: "Collections", href: "/products/collections" },
     ],
   },
+  { label: "Sales", icon: Tag, href: "/sales", ready: true },
   { label: "Stock", icon: Layers, href: "/stock", ready: true },
   { label: "Returns", icon: Undo2, href: "/returns", ready: true },
   { label: "Statements", icon: FileText, href: "/statements", ready: true },
@@ -220,62 +223,65 @@ export function Header({ showSidebar }: { showSidebar: boolean }) {
         </div>
       )}
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            className="flex cursor-pointer items-center gap-3 rounded-full"
-          >
-            <span className="hidden text-[13px] text-muted-foreground sm:inline">
-              {displayName}
-            </span>
-            <Avatar className="h-9 w-9">
-              <AvatarFallback className="bg-accent text-[13px] font-semibold text-foreground">
-                {initials}
-              </AvatarFallback>
-            </Avatar>
-          </button>
-        </DropdownMenuTrigger>
+      <div className="flex items-center gap-2">
+        {showSidebar && mayOpen(user, "/sales") && <NotificationBell />}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="flex cursor-pointer items-center gap-3 rounded-full"
+            >
+              <span className="hidden text-[13px] text-muted-foreground sm:inline">
+                {displayName}
+              </span>
+              <Avatar className="h-9 w-9">
+                <AvatarFallback className="bg-accent text-[13px] font-semibold text-foreground">
+                  {initials}
+                </AvatarFallback>
+              </Avatar>
+            </button>
+          </DropdownMenuTrigger>
 
-        <DropdownMenuContent align="end" className="w-56">
-          <div className="flex flex-col space-y-1 p-2">
-            <p className="text-sm font-medium leading-none">
-              {user?.firstName} {user?.lastName}
-            </p>
-            <p className="text-xs leading-none text-muted-foreground">
-              {user?.email}
-            </p>
-          </div>
+          <DropdownMenuContent align="end" className="w-56">
+            <div className="flex flex-col space-y-1 p-2">
+              <p className="text-sm font-medium leading-none">
+                {user?.firstName} {user?.lastName}
+              </p>
+              <p className="text-xs leading-none text-muted-foreground">
+                {user?.email}
+              </p>
+            </div>
 
-          <DropdownMenuSeparator />
+            <DropdownMenuSeparator />
 
-          {mayOpen(user, "/brand-profile") && (
-            <>
-              <DropdownMenuItem
-                className="cursor-pointer"
-                onClick={() => router.push("/brand-profile")}
-              >
-                <User className="mr-2 h-4 w-4" />
-                <span>Brand profile</span>
-              </DropdownMenuItem>
-            </>
-          )}
+            {mayOpen(user, "/brand-profile") && (
+              <>
+                <DropdownMenuItem
+                  className="cursor-pointer"
+                  onClick={() => router.push("/brand-profile")}
+                >
+                  <User className="mr-2 h-4 w-4" />
+                  <span>Brand profile</span>
+                </DropdownMenuItem>
+              </>
+            )}
 
-          <DropdownMenuItem className="cursor-pointer" onClick={() => router.push("/change-password")}>
-            <Lock className="mr-2 h-4 w-4" />
-            <span>Change password</span>
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
+            <DropdownMenuItem className="cursor-pointer" onClick={() => router.push("/change-password")}>
+              <Lock className="mr-2 h-4 w-4" />
+              <span>Change password</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
 
-          <DropdownMenuItem
-            onClick={handleLogout}
-            className="cursor-pointer text-destructive"
-          >
-            <LogOut className="mr-2 h-4 w-4" />
-            <span>Logout</span>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuItem
+              onClick={handleLogout}
+              className="cursor-pointer text-destructive"
+            >
+              <LogOut className="mr-2 h-4 w-4" />
+              <span>Logout</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </header>
   );
 }
