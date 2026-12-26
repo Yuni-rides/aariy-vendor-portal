@@ -1,7 +1,7 @@
 import axios from "axios";
 import { env } from "@/core/env/env";
 import { http } from "@/shared/api/http";
-import { AuthUser, ChangePasswordDto, RegisterDto, ResetPasswordDto, SellerLoginPayload, SellerSession, SetPasswordDto, SetPasswordResponse } from "./auth.types";
+import { AuthUser, ChangePasswordDto, RegisterDto, ResetPasswordDto, SellerLoginPayload, SellerPlan, SellerSession, SetPasswordDto, SetPasswordResponse } from "./auth.types";
 
 type ApiResult<T = undefined> = { status: boolean; message: string; data?: T };
 type Session = { accessToken: string; user: AuthUser };
@@ -14,6 +14,12 @@ const bare = axios.create({ baseURL: env.NEXT_PUBLIC_API_BASE_URL, withCredentia
 export const authApi = {
   login: async (payload: SellerLoginPayload) => {
     const res = await http.post<ApiResult<SellerSession>>("/seller/auth/login", payload);
+    return res.data;
+  },
+
+  /** The seller's plan today. Staff can change it at any time. */
+  plan: async () => {
+    const res = await http.get<ApiResult<SellerPlan>>("/seller/plan");
     return res.data;
   },
 

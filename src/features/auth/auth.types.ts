@@ -42,6 +42,18 @@ export type SellerAccountStatus =
   | "APPROVED"
   | "REJECTED";
 
+/** The seller's Aariy plan. `modules` are the screens it opens today (GET /seller/plan). */
+export type SellerPlan = {
+  code: "FREE" | "SILVER" | "GOLD" | "PLATINUM";
+  name: string;
+  /** EXPIRED: the paid month is over, so `modules` are those of Free. */
+  status: "FREE" | "ACTIVE" | "EXPIRING" | "EXPIRED";
+  periodEnd: string | null;
+  daysLeft: number | null;
+  modules: string[];
+  services: string[];
+};
+
 export type AuthUser = {
   id: string;
   email: string;
@@ -64,6 +76,8 @@ export type AuthUser = {
     onboardingStep?: string;
     permissions: string[];
     deadline?: { submitBy: string; daysLeft: number; message: string } | null;
+    /** Missing in sessions from before plans existed, until the portal loads it. */
+    plan?: SellerPlan | null;
   } | null;
   permissions: PermissionMap;
   company: {
@@ -103,6 +117,7 @@ export type SellerSession = {
     deadline?: { submitBy: string; daysLeft: number; message: string } | null;
     role: SellerRole;
     permissions: string[];
+    plan?: SellerPlan;
   };
   sellers: { id: string; tradingName: string; role: SellerRole }[];
 };

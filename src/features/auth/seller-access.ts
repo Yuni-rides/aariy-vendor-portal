@@ -75,17 +75,43 @@ export function allowedPaths(u: AuthUser | null): string[] | "ALL" {
   return paths;
 }
 
+/** The plan's name for each screen. Screens not listed here open on every plan. */
+const PLAN_MODULE_PATHS: [path: string, module: string][] = [
+  ["/dashboard", "dashboard"],
+  ["/orders", "orders"],
+  // Before /products: it sits inside it.
+  ["/products/collections", "collections"],
+  ["/products", "products"],
+  ["/stock", "stock"],
+  ["/returns", "returns"],
+  ["/statements", "statements"],
+  ["/team", "team"],
+  ["/brand-profile", "brand_profile"],
+];
+
+const inSection = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
+
+/** Whether the seller's plan opens this screen. Unknown plan (not loaded yet) = open; the API decides. */
+export function planOpens(u: AuthUser | null, pathname: string): boolean {
+  const modules = u?.seller?.plan?.modules;
+  if (!modules) return true;
+  const screen = PLAN_MODULE_PATHS.find(([path]) => inSection(pathname, path));
+  return !screen || modules.includes(screen[1]);
+}
+
 export function canAccess(u: AuthUser | null, pathname: string): boolean {
   if (EVERY_ROLE.includes(pathname)) return true;
+  if (!planOpens(u, pathname)) return false;
   const allowed = allowedPaths(u);
   if (allowed === "ALL") return true;
-  return allowed.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  return allowed.some((p) => inSection(pathname, p));
 }
 
 /** Where a user lands after sign-in (change password when no screen is open to them). */
 export const homeFor = (u: AuthUser | null): string => {
   const allowed = allowedPaths(u);
-  return allowed === "ALL" ? "/dashboard" : allowed[0] ?? "/change-password";
+  if (allowed === "ALL") return "/dashboard";
+  return allowed.find((path) => planOpens(u, path)) ?? "/change-password";
 };
 
 export const CHANGE_PASSWORD_PATH = "/change-password";

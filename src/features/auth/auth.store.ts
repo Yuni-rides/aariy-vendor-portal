@@ -28,6 +28,8 @@ type AuthStore = {
   register: (dto: RegisterDto) => Promise<AuthResult>;
   /** Local update after a change the API confirmed (e.g. onboarding submitted). */
   patchUser: (patch: Partial<AuthUser>) => void;
+  /** Loads the plan again, so a change by Aariy shows without signing in again. */
+  refreshPlan: () => Promise<void>;
   logout: () => Promise<void>;
   /** Saves tokens from POST /seller/auth/refresh. */
   setTokens: (accessToken: string, refreshToken?: string | null) => void;
@@ -86,6 +88,7 @@ const userFromSession = (d: SellerSession): AuthUser => {
           onboardingStep: d.seller.onboardingStep,
           permissions: d.seller.permissions ?? [],
           deadline: d.seller.deadline ?? null,
+          plan: d.seller.plan ?? null,
         }
       : null,
     permissions: {} as PermissionMap,
@@ -187,6 +190,18 @@ export const useAuthStore = create<AuthStore>()(
       patchUser: (patch) => {
         const user = get().user;
         if (user) set({ user: { ...user, ...patch } });
+      },
+
+      refreshPlan: async () => {
+        if (AUTH_BYPASS || !get().accessToken) return;
+        try {
+          const { data: plan } = await authApi.plan();
+          const user = get().user;
+          if (plan && user?.seller) set({ user: { ...user, seller: { ...user.seller, plan } } });
+        } catch (error) {
+          // Keep the last known plan: the API checks it on every request anyway.
+          console.error("Could not load the plan", error);
+        }
       },
 
       logout: async () => {

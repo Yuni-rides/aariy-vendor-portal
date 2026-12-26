@@ -145,7 +145,7 @@ export function Sidebar({
                 {content}
               </Link>
               <div className="ml-[21px] flex flex-col gap-0.5 border-l border-sidebar-border pl-3">
-                {item.children.map((c) => (
+                {item.children.filter((c) => canAccess(user, c.href)).map((c) => (
                   <Link
                     key={c.href}
                     href={c.href}
