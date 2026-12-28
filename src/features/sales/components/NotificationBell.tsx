@@ -10,7 +10,7 @@ import { salesApi } from "../sales.api";
 import { formatDateTime } from "../sales.helpers";
 import type { SellerNotification } from "../sales.types";
 
-/** New Aariy sales. Opening it marks everything read, for the whole team. */
+/** New Aariy sales and plan reminders. Opening it marks everything read, for the whole team. */
 export function NotificationBell() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -48,9 +48,10 @@ export function NotificationBell() {
     }
   };
 
-  const openSales = () => {
+  /** A sale opens Sales; a plan reminder opens the dashboard, where the plan is. */
+  const openAbout = (n: SellerNotification) => {
     setOpen(false);
-    router.push("/sales");
+    router.push(n.saleId ? "/sales" : "/dashboard");
   };
 
   return (
@@ -81,7 +82,7 @@ export function NotificationBell() {
               <li key={n.id} className="border-b border-border last:border-b-0">
                 <button
                   type="button"
-                  onClick={openSales}
+                  onClick={() => openAbout(n)}
                   className={cn("w-full cursor-pointer px-4 py-3 text-left hover:bg-muted", !n.isRead && "bg-accent/50")}
                 >
                   <span className="block text-sm font-medium">{n.title}</span>

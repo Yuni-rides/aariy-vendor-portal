@@ -31,6 +31,7 @@ import {
   Th,
   btnClass,
 } from "@/shared/ui/seller";
+import { PlanCard } from "@/features/plan/components/PlanCard";
 import { useDashboardStore } from "../dashboard.store";
 
 const INBOX_LIMIT = 5;
@@ -156,6 +157,7 @@ export default function DashboardPage() {
         </Panel>
 
         <div className="flex min-w-0 flex-col gap-4">
+          <PlanCard />
           {canStock && (
             <Panel>
               <PanelTitle>Stock alerts</PanelTitle>
