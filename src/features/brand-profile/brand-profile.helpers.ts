@@ -69,21 +69,30 @@ export const PK_CITIES = [
 /** What the seller last asked for: live values with the pending ones on top. */
 export const withPending = (p: BrandProfile): PublicProfile => ({ ...p.live, ...(p.pending?.values ?? {}) });
 
+/** The API trims text, so spaces around it are not a change. */
+const comparable = (v: string | null) => (typeof v === "string" ? v.trim() : null);
+
 /** Fields in `draft` that differ from `base`. */
 export const diffPublic = (base: PublicProfile, draft: PublicProfile): Partial<PublicProfile> => {
   const out: Partial<PublicProfile> = {};
   (Object.keys(draft) as PublicField[]).forEach((k) => {
-    if ((draft[k] ?? null) !== (base[k] ?? null)) (out as Record<string, unknown>)[k] = draft[k];
+    if (comparable(draft[k]) !== comparable(base[k])) (out as Record<string, unknown>)[k] = draft[k];
   });
   return out;
 };
 
-export type PublicErrors = Partial<Record<"brandName" | "slug" | "story", string>>;
+/** The seller put a field that is waiting for approval back to its live value. */
+export const undoesPending = (p: BrandProfile, draft: PublicProfile): boolean => {
+  const touched = diffPublic(withPending(p), draft);
+  const changed = diffPublic(p.live, draft);
+  return (p.pending?.fields ?? []).some((f) => f in touched && !(f in changed));
+};
+
+export type PublicErrors = Partial<Record<"brandName" | "story", string>>;
 
 /** Same rules as PATCH /seller/brands/:id. */
 export const NAME_MIN = 2;
 export const NAME_MAX = 120;
-export const SLUG_MAX = 100;
 export const STORY_MAX = 300;
 
 export function validatePublic(p: PublicProfile): PublicErrors {
@@ -91,38 +100,40 @@ export function validatePublic(p: PublicProfile): PublicErrors {
   const name = p.brandName.trim();
   if (!name) e.brandName = "Brand name is required.";
   else if (name.length < NAME_MIN || name.length > NAME_MAX) e.brandName = `Use ${NAME_MIN} to ${NAME_MAX} characters.`;
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.slug)) e.slug = "Use lowercase letters, numbers and single dashes, e.g. maria-b.";
-  else if (p.slug.length > SLUG_MAX) e.slug = `Use at most ${SLUG_MAX} characters.`;
   if (p.story.length > STORY_MAX) e.story = `Keep the story under ${STORY_MAX} characters.`;
   return e;
 }
 
 /**
- * Body for PATCH /seller/brands/:id: every field that differs from what is live.
- * Saving on top of a change under review replaces it, so fields still under review are sent again.
+ * Body for PATCH /seller/brands/:id: only the fields the seller changed, never the slug. A name
+ * already waiting for approval stays waiting on its own, so it is not sent again.
  * `keys` holds upload keys for images picked on this page (logoUrl/bannerUrl are only previews).
+ *
+ * `resend`: the waiting change was just taken back, so send everything that differs from what is live.
  */
 export function brandBody(
   p: BrandProfile,
   draft: PublicProfile,
   keys: { logoKey?: string; bannerKey?: string },
+  resend = false,
 ): BrandChangeFields {
-  const changed = diffPublic(p.live, draft);
+  const changed = diffPublic(resend ? p.live : withPending(p), draft);
+  const old = resend ? p.pending?.keys : undefined;
   const body: BrandChangeFields = {};
   if ("brandName" in changed) body.name = draft.brandName.trim();
-  if ("slug" in changed) body.slug = draft.slug;
   if ("story" in changed) body.story = draft.story.trim() || null;
-  if ("logoUrl" in changed) body.logoKey = draft.logoUrl ? keys.logoKey ?? p.pending?.keys?.logoKey ?? undefined : null;
-  if ("bannerUrl" in changed)
-    body.bannerKey = draft.bannerUrl ? keys.bannerKey ?? p.pending?.keys?.bannerKey ?? undefined : null;
-  // An image whose key we do not know cannot be sent; leave it as it is.
-  if (body.logoKey === undefined) delete body.logoKey;
-  if (body.bannerKey === undefined) delete body.bannerKey;
-  // Saving replaces the change under review: send again an image under review the seller did not touch.
+  if ("logoUrl" in changed) {
+    const key = draft.logoUrl ? keys.logoKey ?? old?.logoKey : null;
+    if (key !== undefined) body.logoKey = key;
+  }
+  if ("bannerUrl" in changed) {
+    const key = draft.bannerUrl ? keys.bannerKey ?? old?.bannerKey : null;
+    if (key !== undefined) body.bannerKey = key;
+  }
+  // Older waiting changes may hold an image by file id only.
   const touched = diffPublic(withPending(p), draft);
-  const k = p.pending?.keys;
-  if (!("logoUrl" in touched) && !("logoKey" in body) && k?.logoFileId) body.logoFileId = k.logoFileId;
-  if (!("bannerUrl" in touched) && !("bannerKey" in body) && k?.bannerFileId) body.bannerFileId = k.bannerFileId;
+  if (old?.logoFileId && !("logoUrl" in touched) && body.logoKey === undefined) body.logoFileId = old.logoFileId;
+  if (old?.bannerFileId && !("bannerUrl" in touched) && body.bannerKey === undefined) body.bannerFileId = old.bannerFileId;
   return body;
 }
 

@@ -4,7 +4,7 @@ import { BrandProfile } from "./brand-profile.types";
 export const BRAND_PROFILE_MOCK: BrandProfile = {
   brandId: "brand-test",
   brandStatus: "ACTIVE",
-  lastReview: { status: "REJECTED", note: "Logo is blurry. Upload a sharper one.", at: "2026-11-02T10:00:00Z" },
+  lastReview: { status: "REJECTED", note: "This name belongs to another brand.", at: "2026-11-02T10:00:00Z" },
   live: {
     brandName: "Maria B",
     slug: "maria-b",
@@ -14,11 +14,8 @@ export const BRAND_PROFILE_MOCK: BrandProfile = {
   },
   pending: {
     submittedAt: "2026-11-12T10:00:00Z",
-    fields: ["story"],
-    values: {
-      story:
-        "Maria B brings Pakistani craftsmanship to everyday wear, with embroidered lawn, chiffon and festive pieces made in Lahore since 1999.",
-    },
+    fields: ["brandName"],
+    values: { brandName: "Maria B Official" },
   },
   legal: {
     legalName: "MB Fashions (Pvt) Ltd",

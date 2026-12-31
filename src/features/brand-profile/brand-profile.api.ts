@@ -5,9 +5,10 @@ import { http } from "@/shared/api/http";
  *
  *   GET    /seller/brands                      the seller's brands (one, in practice)
  *   GET    /seller/brands/:id                  one brand, with pendingChange and lastReview
- *   PATCH  /seller/brands/:id                  public brand page (only changed fields). Approved
- *                                              brands go to Aariy review; others save at once.
- *   DELETE /seller/brands/:id/pending-change   take back the change waiting for review
+ *   PATCH  /seller/brands/:id                  public brand page (only changed fields). Saved at once,
+ *                                              except a live brand's name: Aariy approves it.
+ *                                              The slug is read-only here and never sent.
+ *   DELETE /seller/brands/:id/pending-change   take back the name waiting for approval
  *   PUT    /seller/profile/bank                bank account (re-verified by Aariy)       BANK_AND_TAX
  *   PUT    /seller/profile/tax                 NTN / STRN / tax status                   BANK_AND_TAX
  *
@@ -18,6 +19,7 @@ type ApiResult<T = undefined> = { status: boolean; code?: string; message: strin
 
 export type BrandChangeFields = {
   name?: string;
+  /** Only read (an older pendingChange may hold one); the portal never sends it. */
   slug?: string;
   story?: string | null;
   logoKey?: string | null;
@@ -49,6 +51,7 @@ export type ApiBrand = {
 };
 
 export type BrandSaveResult = {
+  /** false: the name went for approval; a story, logo or banner sent with it is already saved. */
   applied: boolean;
   revisionId?: string;
   status?: string;

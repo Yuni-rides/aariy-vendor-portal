@@ -19,6 +19,7 @@ import {
   normaliseIban,
   normaliseNtn,
   normaliseStrn,
+  undoesPending,
   validateBank,
   validatePublic,
   withPending,
@@ -55,9 +56,8 @@ const errorOf = (e: any, fallback = "Something went wrong"): string => {
   return Array.isArray(m) ? m.join(" ") : m ?? fallback;
 };
 
-/** Which form field a PATCH error belongs to (409 taken slug, 400 "slug: ..."). */
-const fieldOf = (e: any, message: string): ProfileResult["field"] => {
-  if (e?.response?.status === 409 || /page url|slug/i.test(message)) return "slug";
+/** Which form field a PATCH error belongs to (400 "name ..."). */
+const fieldOf = (message: string): ProfileResult["field"] => {
   if (/^name\b|brand name/i.test(message)) return "brandName";
   if (/^story\b/i.test(message)) return "story";
   return undefined;
@@ -136,18 +136,6 @@ export const useBrandProfileStore = create<BrandProfileStore>((set, get) => {
         if (!Object.keys(diffPublic(withPending(p), draft)).length) return no("Nothing changed.");
         if (!p.brandId) return no("No brand found on your account. Contact Aariy.");
 
-        // Nothing differs from what is live any more: the seller undid the change under review.
-        if (!Object.keys(diffPublic(p.live, draft)).length) {
-          if (AUTH_BYPASS) {
-            update({ pending: null });
-            return ok("Change withdrawn");
-          }
-          const res = await brandProfileApi.withdrawChange(p.brandId);
-          if (!res.status) return no(res.message);
-          update({ pending: null });
-          return ok(res.message || "Change withdrawn");
-        }
-
         // 1. Upload new images (POST /media/upload, purpose BRAND_ASSET).
         const keys: { logoKey?: string; bannerKey?: string } = {};
         try {
@@ -161,36 +149,47 @@ export const useBrandProfileStore = create<BrandProfileStore>((set, get) => {
           return no(uploadErrorMessage(e));
         }
 
-        // 2. Save only what changed.
-        const body = brandBody(p, draft, keys);
-
-        if (AUTH_BYPASS) {
-          if (body.slug === "taken-brand")
-            return no(`The page URL "${body.slug}" is already taken. Choose another slug.`, "slug");
-          const values = diffPublic(p.live, draft);
-          if (p.brandStatus !== "ACTIVE") {
-            update({ live: { ...p.live, ...values }, pending: null });
-            return ok("Brand saved");
+        // 2. PATCH cannot take one waiting field back: withdraw the change, then send what is still wanted.
+        const undo = undoesPending(p, draft);
+        const body = brandBody(p, draft, keys, undo);
+        if (undo) {
+          if (!AUTH_BYPASS) {
+            const res = await brandProfileApi.withdrawChange(p.brandId);
+            if (!res.status) return no(res.message);
           }
-          update({
-            pending: {
-              submittedAt: new Date().toISOString(),
-              values,
-              keys: { ...p.pending?.keys, ...keys },
-              fields: Object.keys(values) as (keyof PublicProfile)[],
-            },
+          update({ pending: null });
+          if (!Object.keys(body).length) return ok("Change withdrawn");
+        }
+
+        // 3. Save only what changed.
+        if (AUTH_BYPASS) {
+          const isLive = p.brandStatus === "ACTIVE";
+          const now: Partial<PublicProfile> = {};
+          const waiting: Partial<PublicProfile> = {};
+          Object.entries(diffPublic(p.live, draft)).forEach(([k, v]) => {
+            const target = isLive && k === "brandName" ? waiting : now;
+            Object.assign(target, { [k]: v });
           });
-          return ok("Sent for review. Buyers see the change after Aariy approves it.");
+          const fields = Object.keys(waiting) as (keyof PublicProfile)[];
+          update({
+            live: { ...p.live, ...now },
+            pending: fields.length ? { submittedAt: new Date().toISOString(), values: waiting, fields } : null,
+          });
+          return ok(
+            isLive && body.name !== undefined
+              ? "Saved. A new brand name goes live after Aariy approves it."
+              : "Brand saved",
+          );
         }
 
         try {
           const res = await brandProfileApi.updateBrand(p.brandId, body);
-          if (!res.status || !res.data) return no(res.message, fieldOf(null, res.message));
+          if (!res.status || !res.data) return no(res.message, fieldOf(res.message));
           update(withBrand(get().profile!, res.data.brand, uploadedFiles));
-          return ok(res.message || (res.data.applied ? "Brand saved" : "Sent for review."));
+          return ok(res.message || (res.data.applied ? "Brand saved" : "Saved. A new brand name goes live after Aariy approves it."));
         } catch (e: any) {
           const message = errorOf(e);
-          return no(message, fieldOf(e, message));
+          return no(message, fieldOf(message));
         }
       }),
 

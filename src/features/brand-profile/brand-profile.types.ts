@@ -1,9 +1,9 @@
 import type { DocKey, UploadedDoc } from "@/features/onboarding/onboarding.types";
 
-/** What buyers see on the brand page. Changes are reviewed by Aariy staff. */
+/** What buyers see on the brand page. A live brand's new name is approved by Aariy first. */
 export type PublicProfile = {
   brandName: string;
-  /** Page URL: aariy.pk/brands/<slug> */
+  /** Page URL: aariy.pk/brands/<slug>. Read-only for the seller. */
   slug: string;
   story: string;
   logoUrl: string | null;
@@ -89,7 +89,7 @@ export type BankInput = { bankName: string; accountTitle: string; accountNumber:
 export type BrandProfile = {
   /** Brand being edited (PATCH /seller/brands/:id); null when the seller has none yet. */
   brandId: string | null;
-  /** ACTIVE once approved: public changes then wait for Aariy review. */
+  /** ACTIVE once approved: a new name then waits for Aariy's approval. */
   brandStatus: string | null;
   lastReview: LastReview | null;
   live: PublicProfile;
@@ -104,5 +104,5 @@ export type ProfileResult = {
   success: boolean;
   message: string;
   /** Form field the error belongs to (e.g. a taken Page URL). */
-  field?: "brandName" | "slug" | "story";
+  field?: "brandName" | "story";
 };

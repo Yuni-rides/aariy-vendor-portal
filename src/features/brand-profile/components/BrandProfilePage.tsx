@@ -186,8 +186,8 @@ export default function BrandProfilePage() {
 
       <ConfirmDialog
         open={withdrawing}
-        title="Take back the change under review?"
-        description="Aariy will stop reviewing it and buyers keep seeing your current brand page."
+        title="Take back the change waiting for approval?"
+        description="Aariy will stop reviewing it and buyers keep seeing your current details."
         confirmLabel="Take it back"
         destructive
         loading={saving}
@@ -199,6 +199,11 @@ export default function BrandProfilePage() {
 }
 
 /* ---------------- Public brand page ---------------- */
+
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+/** "Brand name" -> "brand name", "Page URL" -> "page URL" */
+const pendingLabel = (f: PublicField) => publicFieldLabelMap[f].charAt(0).toLowerCase() + publicFieldLabelMap[f].slice(1);
 
 function PublicCard({
   profile,
@@ -231,7 +236,7 @@ function PublicCard({
   const pick = (files: FileList | null, field: "logoUrl" | "bannerUrl") => {
     const f = files?.[0];
     if (!f) return;
-    if (!f.type.startsWith("image/")) {
+    if (!IMAGE_TYPES.includes(f.type)) {
       toast({ title: "Pick an image file (JPG, PNG or WEBP).", variant: "destructive" });
       return;
     }
@@ -255,8 +260,9 @@ function PublicCard({
 
       {n > 0 && profile.pending && (
         <div className="rounded-[10px] border border-[#F0DFB4] bg-[#FFF8E8] px-3 py-2.5 text-[13px] text-[#6B4A00]">
-          Waiting for Aariy since {formatLongDate(profile.pending.submittedAt)}:{" "}
-          {pendingFields.map((f) => publicFieldLabelMap[f]).join(", ")}. Buyers still see your current page.
+          New {pendingFields.map(pendingLabel).join(" and ")} {n > 1 ? "are" : "is"} waiting for approval since{" "}
+          {formatLongDate(profile.pending.submittedAt)}. Until then buyers see{" "}
+          {pendingFields.includes("brandName") ? `the current name, ${profile.live.brandName}` : "your current details"}.
           {!readOnly && (
             <>
               {" "}
@@ -295,17 +301,18 @@ function PublicCard({
             value={draft.brandName}
             onChange={(e) => onChange({ brandName: e.target.value })}
           />
+          {reviewed && !readOnly && !errors.brandName && (
+            <p className="mb-0 mt-1 text-xs text-muted-foreground">A new brand name goes live after Aariy approves it.</p>
+          )}
         </Field>
-        <Field label="Page URL" htmlFor="sl" error={errors.slug} className="min-w-[180px] flex-1">
+        <Field label="Page URL" htmlFor="sl" className="min-w-[180px] flex-1">
           <input
             id="sl"
-            className={fieldClass}
-            maxLength={100}
-            disabled={readOnly}
-            value={draft.slug}
-            onChange={(e) => onChange({ slug: e.target.value.toLowerCase().replace(/\s+/g, "-") })}
+            className={cn(fieldClass, "bg-muted/60 text-muted-foreground")}
+            readOnly
+            value={profile.live.slug}
           />
-          {!errors.slug && <p className="mb-0 mt-1 text-xs text-muted-foreground">{STOREFRONT_BRAND_URL + draft.slug}</p>}
+          <p className="mb-0 mt-1 text-xs text-muted-foreground">{STOREFRONT_BRAND_URL + profile.live.slug}</p>
         </Field>
       </div>
       <Field label="Brand story" htmlFor="st" error={errors.story}>
@@ -337,15 +344,15 @@ function PublicCard({
               Remove banner
             </button>
           )}
-          <input ref={logoRef} type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files, "logoUrl"); e.target.value = ""; }} />
-          <input ref={bannerRef} type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files, "bannerUrl"); e.target.value = ""; }} />
+          <input ref={logoRef} type="file" accept={IMAGE_TYPES.join(",")} hidden onChange={(e) => { pick(e.target.files, "logoUrl"); e.target.value = ""; }} />
+          <input ref={bannerRef} type="file" accept={IMAGE_TYPES.join(",")} hidden onChange={(e) => { pick(e.target.files, "bannerUrl"); e.target.value = ""; }} />
         </div>
       )}
       <Muted>
         {readOnly
           ? "You can view the brand page. Ask the account owner for the Brand profile permission to edit it."
           : reviewed
-            ? "Public changes are checked by Aariy staff before they show. Saving again replaces a change still under review."
+            ? "Story, logo and banner changes save straight away."
             : "Changes save straight away."}
       </Muted>
     </Panel>
